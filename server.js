@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { openDb } from './src/db.js';
 import { authMiddleware, authRouter } from './src/auth.js';
-import { calendarRouter } from './src/calendars.js';
+import { calendarRouter, feedHandler } from './src/calendars.js';
 import { keepEmailKeyActive } from './src/mailer.js';
 
 export function createApp({ db, production = process.env.NODE_ENV === 'production' } = {}) {
@@ -44,6 +44,7 @@ export function createApp({ db, production = process.env.NODE_ENV === 'productio
 
   app.use('/api/auth', authRouter(db, { secureCookies: production }));
   app.use('/api/calendars', calendarRouter(db));
+  app.get('/feed/:file', feedHandler(db));
   // Visited once a day by cron-job.org: keeps the database and the email key in use.
   app.get('/api/health', async (_req, res) => {
     await db.get('SELECT 1 AS ok');

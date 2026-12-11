@@ -6,6 +6,8 @@ import { requireUser } from './auth.js';
 import { DEFAULT_HOLIDAYS, isHolidayId, isWedding } from '../public/js/lib/calendar-core.js';
 import { TEMPLATE_IDS, defaultTemplateFor } from '../public/js/lib/themes.js';
 import { parseCalendarWorkbook, parseEventsCsv, eventsToCsv, validDay } from './import.js';
+import { buildIcs } from './ics.js';
+import crypto from 'node:crypto';
 
 // Only used for importing a spreadsheet or CSV; nothing uploaded is stored.
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 } });
@@ -232,6 +234,27 @@ export function calendarRouter(db) {
     res.json({ added, skipped, invalid, holidays: parsed.holidays.length });
   });
 
+  // ---- phone calendars (.ics)
+  r.post('/:id/feed', async (req, res) => { // make (or replace) the private subscription link
+    const cal = await own(req);
+    const token = crypto.randomBytes(24).toString('base64url');
+    await db.run('UPDATE calendars SET feed_token = ? WHERE id = ?', [token, cal.id]);
+    res.json({ feed_token: token });
+  });
+  r.delete('/:id/feed', async (req, res) => { // switch the link off
+    const cal = await own(req);
+    await db.run('UPDATE calendars SET feed_token = NULL WHERE id = ?', [cal.id]);
+    res.json({ ok: true });
+  });
+  r.get('/:id/birthdays.ics', async (req, res) => { // one-time download: ten years from the calendar's year
+    const cal = await own(req);
+    const events = await db.all('SELECT * FROM events WHERE calendar_id = ? ORDER BY month, day, id', [cal.id]);
+    const from = Math.max(cal.year, new Date().getFullYear());
+    res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${cal.title.replace(/[^\w -]+/g, '').trim() || 'calendar'} birthdays.ics"`);
+    res.send(buildIcs(cal, events, { fromYear: from, toYear: from + 9 }));
+  });
+
   r.get('/:id/export.csv', async (req, res) => {
     const cal = await own(req);
     const events = await db.all('SELECT * FROM events WHERE calendar_id = ? ORDER BY month, day, id', [cal.id]);
@@ -242,6 +265,23 @@ export function calendarRouter(db) {
   });
 
   return r;
+}
+
+/**
+ * The private subscription link phones check for updates (no login; the link itself is the key).
+ * Covers last year to four years ahead, so it always stays current without anyone doing anything.
+ */
+export function feedHandler(db) {
+  return async (req, res) => {
+    const token = String(req.params.file || '').replace(/\.ics$/i, '');
+    const cal = token.length >= 20 && await db.get('SELECT * FROM calendars WHERE feed_token = ?', [token]);
+    if (!cal) return res.status(404).type('text').send('This calendar link has been switched off or replaced.');
+    const events = await db.all('SELECT * FROM events WHERE calendar_id = ? ORDER BY month, day, id', [cal.id]);
+    const now = new Date().getFullYear();
+    res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.send(buildIcs(cal, events, { fromYear: now - 1, toYear: now + 4 }));
+  };
 }
 
 export { HttpError };

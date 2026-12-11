@@ -75,6 +75,8 @@ const MIGRATIONS = [
   ],
   // 2 — "In loving memory": shows a halo next to the event
   [`ALTER TABLE events ADD COLUMN in_memory INTEGER NOT NULL DEFAULT 0`],
+  // 3 — private link for subscribing to a calendar's birthdays from a phone
+  [`ALTER TABLE calendars ADD COLUMN feed_token TEXT`, `CREATE UNIQUE INDEX calendars_feed ON calendars(feed_token)`],
 ];
 
 // Rows come back as plain objects; ids as ordinary numbers.

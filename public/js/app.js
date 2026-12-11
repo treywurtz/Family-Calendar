@@ -431,6 +431,7 @@ function tabEvents(root) {
         <span style="flex:1"></span>
         <label class="btn" style="margin:0">Import… <input type="file" id="eimport" accept=".xlsx,.xlsm,.csv" hidden></label>
         <a class="btn" href="/api/calendars/${id}/export.csv">Export CSV</a>
+        <a class="btn" href="#/c/${id}/settings" title="Put these birthdays in your phone's calendar app">Add to phone calendar</a>
       </div>
       <div class="month-strip with-all" id="emonths" role="group" aria-label="Show one month"></div>
       <div id="elist"></div>
@@ -855,6 +856,7 @@ function tabSettings(root) {
         </div>
         <div class="row" style="margin-top:1rem"><button class="primary">Save</button></div>
       </form></div>
+    <div class="card" id="phonecal"><h2>Add to your phone's calendar</h2><div id="feedbox"></div></div>
     <div class="card"><h2>Copy or back up</h2>
       <p class="muted small">Make a copy to start a calendar for another part of the family, or download your events as a spreadsheet file (CSV) to keep a backup.</p>
       <div class="row"><button id="scopy">Duplicate this calendar</button><a class="btn" href="/api/calendars/${c.id}/export.csv">Download events (CSV)</a></div></div>
@@ -868,6 +870,44 @@ function tabSettings(root) {
       cal.calendar = r.calendar; toast('Saved.'); render();
     } catch (err) { fail(err); }
   });
+  // ---- phone calendar link
+  function drawFeed() {
+    const box = $('#feedbox', root), token = cal.calendar.feed_token;
+    const download = `<a class="btn" href="/api/calendars/${c.id}/birthdays.ics">Download a calendar file</a>`;
+    if (!token) {
+      box.innerHTML = `<p class="muted small">Put everyone's birthdays and anniversaries in the calendar app on your phone or computer,
+        with the right age each year. Holidays aren't included, since phones already have them.</p>
+        <div class="row"><button class="primary" id="feedon">Set up my calendar link</button>${download}</div>
+        <p class="hint">The link keeps your phone up to date when you add or change events here. The file is a one-time copy.</p>`;
+      $('#feedon', root).onclick = makeFeed;
+      return;
+    }
+    const https = `${location.origin}/feed/${token}.ics`, webcal = https.replace(/^https?:/, 'webcal:');
+    box.innerHTML = `<p class="muted small">Tap the one for your calendar app. Your phone then keeps these birthdays up to date by itself:
+      changes you make here show up within about a day.</p>
+      <div class="row"><a class="btn btn-primary" href="${esc(webcal)}">Add to iPhone or Mac Calendar</a>
+        <a class="btn" href="https://calendar.google.com/calendar/r?cid=${encodeURIComponent(webcal)}" target="_blank" rel="noopener">Add to Google Calendar</a>
+        <button id="feedcopy">Copy link</button></div>
+      <p class="hint">For Outlook or other apps, use <strong>Copy link</strong> and add it as a calendar "from the internet" or "by URL".
+        Anyone with this link can see the birthdays in it, so only share it with family.</p>
+      <div class="row" style="margin-top:.5rem">${download}<button class="link danger" id="feedreset">Replace link</button><button class="link danger" id="feedoff">Turn link off</button></div>`;
+    $('#feedcopy', root).onclick = async () => {
+      try { await navigator.clipboard.writeText(https); toast('Link copied.'); } catch { prompt('Copy this link:', https); }
+    };
+    $('#feedreset', root).onclick = async () => {
+      if (await confirmBox('Make a new link? Phones using the old link will stop getting updates until they add the new one.', 'Replace link')) makeFeed();
+    };
+    $('#feedoff', root).onclick = async () => {
+      if (!await confirmBox('Turn the link off? Phones that added it will stop getting updates.', 'Turn off', true)) return;
+      try { await api.del(`/api/calendars/${c.id}/feed`); cal.calendar.feed_token = null; drawFeed(); } catch (err) { fail(err); }
+    };
+  }
+  async function makeFeed() {
+    try { cal.calendar.feed_token = (await api.post(`/api/calendars/${c.id}/feed`)).feed_token; drawFeed(); }
+    catch (err) { fail(err); }
+  }
+  drawFeed();
+
   $('#scopy', root).onclick = async () => {
     try { const { id } = await api.post(`/api/calendars/${c.id}/copy`); cal = null; toast('Copied. You\'re now editing the copy.'); go(`#/c/${id}/settings`); }
     catch (err) { fail(err); }
@@ -886,6 +926,12 @@ function viewAccount() {
   <div class="stack" style="max-width:560px;margin:0 auto">
     <div class="card"><h1>Your account</h1><p>${esc(user.name || '')}<br><span class="muted">${esc(user.email)}</span></p>
       <button id="logout">Log out</button></div>
+    <div class="card"><h2>Name and email</h2><form id="ef2">
+      <div class="field"><label for="an">Your name</label><input id="an" autocomplete="name" value="${esc(user.name || '')}"></div>
+      <div class="field"><label for="ae">Email</label><input id="ae" type="email" autocomplete="email" value="${esc(user.email)}"></div>
+      <div class="field" id="aepw" hidden><label for="ap">Current password</label><input id="ap" type="password" autocomplete="current-password">
+        <div class="hint">Needed to change your email. We'll also let your old address know about the change.</div></div>
+      <div class="error" id="aerr"></div><button class="primary">Save</button></form></div>
     <div class="card"><h2>Change password</h2><form id="pf">
       <div class="field"><label for="pc">Current password</label><input id="pc" type="password" autocomplete="current-password"></div>
       <div class="field"><label for="pn">New password</label><input id="pn" type="password" autocomplete="new-password" minlength="8"></div>
@@ -894,6 +940,17 @@ function viewAccount() {
       <button class="danger" id="delacct">Delete my account…</button></div>
   </div>`;
   $('#logout').onclick = async () => { await api.post('/api/auth/logout'); user = null; cal = null; siteConfig.owner = false; go('#/'); };
+  $('#ae').addEventListener('input', () => {
+    $('#aepw').hidden = $('#ae').value.trim().toLowerCase() === user.email.toLowerCase();
+  });
+  $('#ef2').addEventListener('submit', async e => {
+    e.preventDefault();
+    try {
+      ({ user } = await api.post('/api/auth/change-details', { name: $('#an').value, email: $('#ae').value, password: $('#ap').value }));
+      await loadConfig();
+      toast('Saved.'); render();
+    } catch (err) { $('#aerr').textContent = err.message; }
+  });
   $('#pf').addEventListener('submit', async e => {
     e.preventDefault();
     try {

@@ -77,6 +77,21 @@ test('accounts, calendars, privacy, import', async () => {
     assert.equal(y28.body.notes.length, 0);
     assert.equal(y28.body.themes.find(t => t.month === 5).template_id, 'busy-bees');
 
+    // phone calendar: private link works without logging in, and can be replaced or turned off
+    const feed = (await a.call('POST', `/api/calendars/${id}/feed`)).body.feed_token;
+    const pub = await fetch(`${base}/feed/${feed}.ics`);
+    assert.equal(pub.status, 200);
+    assert.match(pub.headers.get('content-type'), /text\/calendar/);
+    assert.match(await pub.text(), /SUMMARY:Alex's \d+th Birthday/);
+    assert.equal((await b.call('POST', `/api/calendars/${id}/feed`)).status, 404, 'only the owner can make a link');
+    const feed2 = (await a.call('POST', `/api/calendars/${id}/feed`)).body.feed_token;
+    assert.equal((await fetch(`${base}/feed/${feed}.ics`)).status, 404, 'old link stops working');
+    assert.equal((await fetch(`${base}/feed/${feed2}.ics`)).status, 200);
+    await a.call('DELETE', `/api/calendars/${id}/feed`);
+    assert.equal((await fetch(`${base}/feed/${feed2}.ics`)).status, 404);
+    assert.equal((await fetch(`${base}/api/calendars/${id}/birthdays.ics`)).status, 401, 'download needs a login');
+    assert.match((await a.call('GET', `/api/calendars/${id}/birthdays.ics`)).body, /BEGIN:VCALENDAR/);
+
     // duplicating a calendar copies events, themes and notes
     const copy = await a.call('POST', `/api/calendars/${id}/copy`);
     const c2 = await a.call('GET', `/api/calendars/${copy.body.id}?year=2027`);
@@ -89,6 +104,14 @@ test('accounts, calendars, privacy, import', async () => {
 
     const csv = await a.call('GET', `/api/calendars/${id}/export.csv`);
     assert.match(csv.body, /Alex's/);
+
+    // change name and email: email needs the password and must be free
+    assert.equal((await a.call('POST', '/api/auth/change-details', { email: 'b@x.com', password: 'password1' })).status, 409);
+    assert.equal((await a.call('POST', '/api/auth/change-details', { email: 'new@x.com', password: 'wrong' })).status, 400);
+    const changed = await a.call('POST', '/api/auth/change-details', { name: 'Ann', email: 'new@x.com', password: 'password1' });
+    assert.deepEqual([changed.body.user.name, changed.body.user.email], ['Ann', 'new@x.com']);
+    assert.equal((await a.call('POST', '/api/auth/change-details', { name: 'Annie' })).status, 200, 'name alone needs no password');
+    assert.equal((await client(base).call('POST', '/api/auth/login', { email: 'new@x.com', password: 'password1' })).status, 200);
 
     assert.equal((await a.call('DELETE', '/api/auth/account', { password: 'password1' })).status, 200);
     assert.equal((await a.call('GET', '/api/calendars')).status, 401);

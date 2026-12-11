@@ -189,6 +189,34 @@ export function authRouter(db, { secureCookies }) {
     res.json({ ok: true });
   });
 
+  // Change name and/or email. Changing the email needs the current password, and the old
+  // address gets a heads-up, so a stolen login can't quietly take over the account.
+  r.post('/change-details', requireUser, accountLimiter, async (req, res) => {
+    const user = await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]);
+    const name = req.body.name !== undefined ? String(req.body.name).trim().slice(0, 80) : user.name;
+    const email = req.body.email !== undefined ? String(req.body.email).trim() : user.email;
+    const emailChanged = email.toLowerCase() !== user.email.toLowerCase();
+    if (emailChanged) {
+      if (!EMAIL_RE.test(email)) return res.status(400).json({ error: 'Please enter a valid email address.' });
+      if (!await bcrypt.compare(String(req.body.password || ''), user.password_hash)) {
+        return res.status(400).json({ error: 'Your current password isn\'t right.' });
+      }
+      if (await db.get('SELECT 1 AS x FROM users WHERE email = ? AND id <> ?', [email, user.id])) {
+        return res.status(409).json({ error: 'Another account already uses that email.' });
+      }
+    }
+    await db.run('UPDATE users SET name = ?, email = ? WHERE id = ?', [name, email, user.id]);
+    if (emailChanged) {
+      sendMail({
+        to: user.email,
+        subject: 'Your Family Calendar Maker email was changed',
+        text: `The email address for your Family Calendar Maker account was changed to ${email}.\n\n`
+          + 'If you made this change, there is nothing to do. If you didn\'t, reply to this email or contact the site owner straight away.',
+      }).catch(err => console.error('Email-change notice failed:', err.message));
+    }
+    res.json({ user: { id: user.id, email, name } });
+  });
+
   r.delete('/account', requireUser, async (req, res) => {
     const user = await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]);
     if (!await bcrypt.compare(String(req.body.password || ''), user.password_hash)) {
