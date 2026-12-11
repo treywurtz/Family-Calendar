@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { openDb } from './src/db.js';
 import { authMiddleware, authRouter } from './src/auth.js';
 import { calendarRouter } from './src/calendars.js';
+import { keepEmailKeyActive } from './src/mailer.js';
 
 export function createApp({ db, production = process.env.NODE_ENV === 'production' } = {}) {
   const app = express();
@@ -43,7 +44,11 @@ export function createApp({ db, production = process.env.NODE_ENV === 'productio
 
   app.use('/api/auth', authRouter(db, { secureCookies: production }));
   app.use('/api/calendars', calendarRouter(db));
-  app.get('/api/health', async (_req, res) => { await db.get('SELECT 1 AS ok'); res.json({ ok: true }); });
+  // Visited once a day by cron-job.org: keeps the database and the email key in use.
+  app.get('/api/health', async (_req, res) => {
+    await db.get('SELECT 1 AS ok');
+    res.json({ ok: true, email: await keepEmailKeyActive() });
+  });
 
   // Public settings the pages need (no secrets).
   const isOwner = req => Boolean(req.user && process.env.OWNER_EMAIL

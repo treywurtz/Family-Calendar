@@ -47,3 +47,25 @@ export async function sendMail({ to, subject, text, html }) {
   }
   console.log(`\n[email not set up — would send]\nTo: ${to}\nSubject: ${subject}\n\n${text}\n`);
 }
+
+// Brevo switches off API keys that go 90 days without being used. The site may go months
+// without anyone resetting a password, so the daily health check (from the free daily
+// visit on cron-job.org) makes one small read-only request at most once a day to keep
+// the key in use. It reads a count of sent emails; it sends nothing.
+let lastTouch = 0;
+export async function keepEmailKeyActive() {
+  if (!process.env.BREVO_API_KEY) return 'not set up';
+  if (Date.now() - lastTouch < 20 * 60 * 60 * 1000) return 'ok';
+  try {
+    const res = await fetch('https://api.brevo.com/v3/smtp/statistics/aggregatedReport?days=1', {
+      headers: { 'api-key': process.env.BREVO_API_KEY, accept: 'application/json' },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) throw new Error(`Brevo said ${res.status}`);
+    lastTouch = Date.now();
+    return 'ok';
+  } catch (err) {
+    console.error('Email key check failed:', err.message);
+    return 'problem';
+  }
+}
