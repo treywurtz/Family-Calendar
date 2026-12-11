@@ -1,47 +1,50 @@
 // Makes a real PDF file in the browser, one landscape page per month. Used by the
 // "Download PDF" button, which works on phones where the print window may not open.
-// Each month page is turned into a sharp picture (twice screen resolution) and placed on
-// a page of the chosen paper size, with the same margins as printing.
+// Each month is drawn directly onto a canvas (see lib/canvas-page.js) at print
+// resolution, then placed on a page of the chosen paper size with the usual margins.
 import { PAGE_MARGIN, PAPER } from './lib/render.js';
+import { drawMonthPage, loadPageFonts } from './lib/canvas-page.js';
 
-const loaded = {};
-function loadScript(src) {
-  loaded[src] ||= new Promise((resolve, reject) => {
+const DPI = 200;
+let jspdfLoad;
+function loadJsPdf() {
+  jspdfLoad ||= new Promise((resolve, reject) => {
     const s = document.createElement('script');
-    s.src = src; s.onload = resolve; s.onerror = () => reject(new Error('Could not load the PDF maker. Please check your connection and try again.'));
+    s.src = '/vendor/jspdf.umd.min.js';
+    s.onload = resolve;
+    s.onerror = () => { jspdfLoad = null; reject(new Error('Could not load the PDF maker. Please check your connection and try again.')); };
     document.head.appendChild(s);
   });
-  return loaded[src];
+  return jspdfLoad;
 }
 
 /**
- * @param {HTMLElement} root  element holding the full-size .cal-page elements
- * @param {string} paperKey   'letter' | 'legal' | 'a4'
- * @param {(done:number,total:number)=>void} onProgress
+ * @param {{months:number[], data:object, paperKey:string, onProgress?:(done:number,total:number)=>void}} o
  * @returns {Promise<Blob>}
  */
-export async function makePdf(root, paperKey, onProgress = () => {}) {
-  await Promise.all([loadScript('/vendor/html2canvas-pro.min.js'), loadScript('/vendor/jspdf.umd.min.js')]);
-  await document.fonts.ready;
+export async function makePdf({ months, data, paperKey, onProgress = () => {} }) {
+  await loadJsPdf();
+  await loadPageFonts(months.map(m => data.themes[m]?.template_id));
   const paper = PAPER[paperKey] || PAPER.letter;
+  const wIn = paper.w - 2 * PAGE_MARGIN, hIn = paper.h - 2 * PAGE_MARGIN;
   const { jsPDF } = window.jspdf;
-  const pdf = new jsPDF({ orientation: 'landscape', unit: 'in', format: [paper.h, paper.w], compress: true });
-  const pages = [...root.querySelectorAll('.cal-page')];
-  for (let i = 0; i < pages.length; i++) {
-    onProgress(i, pages.length);
-    const canvas = await window.html2canvas(pages[i], {
-      scale: 2,
-      backgroundColor: '#ffffff',
-      logging: false,
-      // The pages wait off-screen; bring the copy being photographed into view.
-      onclone: doc => { const r = doc.getElementById('print-root'); if (r) { r.style.left = '0'; r.style.top = '0'; } },
+  const pdf = new jsPDF({ orientation: 'landscape', unit: 'in', format: [paper.w, paper.h], compress: true });
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(wIn * DPI);
+  canvas.height = Math.round(hIn * DPI);
+  const ctx = canvas.getContext('2d');
+  for (let i = 0; i < months.length; i++) {
+    onProgress(i, months.length);
+    const m = months[i];
+    await drawMonthPage(ctx, {
+      year: data.year, month: m, calendar: data.calendar, events: data.events,
+      theme: data.themes[m], notes: data.notes[m] || '', wIn, hIn, dpi: DPI,
     });
-    if (i > 0) pdf.addPage([paper.h, paper.w], 'landscape');
-    const w = paper.w - 2 * PAGE_MARGIN, h = paper.h - 2 * PAGE_MARGIN;
-    pdf.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', PAGE_MARGIN, PAGE_MARGIN, w, h, undefined, 'FAST');
-    canvas.width = canvas.height = 0; // free the memory straight away (matters on phones)
-    await new Promise(r => setTimeout(r, 0));
+    if (i > 0) pdf.addPage([paper.w, paper.h], 'landscape');
+    pdf.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', PAGE_MARGIN, PAGE_MARGIN, wIn, hIn, undefined, 'FAST');
+    await new Promise(r => setTimeout(r, 0)); // let the page update the progress text
   }
-  onProgress(pages.length, pages.length);
+  onProgress(months.length, months.length);
+  canvas.width = canvas.height = 0;
   return pdf.output('blob');
 }

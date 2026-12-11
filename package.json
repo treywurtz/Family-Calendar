@@ -8,7 +8,7 @@
     "start": "node server.js",
     "dev": "node --watch server.js",
     "test": "node --test test/*.test.js",
-    "vendor": "cp node_modules/jspdf/dist/jspdf.umd.min.js node_modules/html2canvas-pro/dist/html2canvas-pro.min.js public/vendor/"
+    "vendor": "cp node_modules/jspdf/dist/jspdf.umd.min.js public/vendor/"
   },
   "engines": {
     "node": ">=20"
@@ -40,7 +40,6 @@
     "nodemailer": "^10.6.6"
   },
   "devDependencies": {
-    "jspdf": "^4.2.1",
-    "html2canvas-pro": "^2.5.0"
+    "jspdf": "^4.2.1"
   }
 }

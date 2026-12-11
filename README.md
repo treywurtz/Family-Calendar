@@ -93,7 +93,8 @@ as a CSV (Settings tab).
   - `css/calendar.css`: page layout in real inches, plus print rules
   - `fonts/`: bundled fonts (SIL Open Font License), so printing doesn't depend on Google Fonts
 - `public/js/pdf.js` + `public/vendor/`: the **Download PDF** button. It makes the PDF in the browser
-  (html2canvas-pro + jsPDF, MIT licensed, copied in with `npm run vendor`), which works on phones where the
+  (each month is drawn on a canvas by `public/js/lib/canvas-page.js`, then put into a PDF with jsPDF,
+  MIT licensed, copied in with `npm run vendor`), which works on phones where the
   print window may not open.
 - `test/`: automated tests (logic, import of a sample workbook with made-up names, API and privacy checks).
   `TEST_DB_URL=libsql://… TURSO_AUTH_TOKEN=… npm test` runs them against a Turso database; use a separate, empty test database, never the live one.

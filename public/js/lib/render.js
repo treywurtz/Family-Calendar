@@ -32,7 +32,7 @@ function sideContent(t, side) {
   return '';
 }
 
-function backgroundArt(t, month) {
+export function backgroundArt(t, month) {
   const W = 1000, H = 140;
   if (t.layout === 'scatter') {
     const r = rng(month * 97 + t.id.length * 13);

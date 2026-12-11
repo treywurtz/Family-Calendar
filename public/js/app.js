@@ -788,10 +788,9 @@ function tabPrint(root) {
     making = true; btn.disabled = true; ready.hidden = true;
     try {
       const { makePdf } = await import('./pdf.js');
-      const pages = buildPrintPages(months);
-      const blob = await makePdf(pages, cal.calendar.paper, (done, total) => {
+      const blob = await makePdf({ months, data: cal, paperKey: cal.calendar.paper, onProgress: (done, total) => {
         btn.textContent = done < total ? `Making PDF… ${done + 1} of ${total}` : 'Finishing…';
-      });
+      } });
       const name = `${cal.calendar.title} ${cal.year}`.replace(/[^\w .-]+/g, '').replace(/\s+/g, ' ').trim() || 'Family calendar';
       const fileName = `${name}.pdf`;
       if (lastUrl) URL.revokeObjectURL(lastUrl);
