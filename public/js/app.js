@@ -287,6 +287,24 @@ function viewReset(token) {
 
 // ------------------------------------------------------------------ calendar list
 
+// ------------------------------------------------------------------ sharing the website itself
+
+// When the site is pinned to an iPhone's Home Screen there's no Safari Share button,
+// so the site offers its own. Falls back to copying the link.
+async function shareSite() {
+  const url = location.origin + '/';
+  const text = 'Make a printable family calendar with everyone\'s birthdays and anniversaries. It\'s free.';
+  if (navigator.share) {
+    try { await navigator.share({ title: 'Family Calendar Maker', text, url }); } catch { /* they closed it */ }
+    return;
+  }
+  try { await navigator.clipboard.writeText(url); toast('Link copied. Paste it in a text or email.'); }
+  catch { prompt('Copy this link:', url); }
+}
+document.addEventListener('click', e => {
+  if (e.target.closest('[data-share-site]')) { e.preventDefault(); shareSite(); }
+});
+
 async function viewCalendars() {
   const { calendars } = await api.get('/api/calendars');
   app.innerHTML = `
@@ -304,7 +322,8 @@ async function viewCalendars() {
     </div>`).join('')}</div>`
     : `<div class="card empty"><h2>Let's make your first calendar</h2>
        <p class="muted">You'll add birthdays, anniversaries and other dates once, and they'll be there every year.</p>
-       <button class="primary big" id="new2">Create a calendar</button></div>`}`;
+       <button class="primary big" id="new2">Create a calendar</button></div>`}
+  <div class="share-site"><button class="link" data-share-site>Share this website with a friend</button></div>`;
   $('#new').onclick = newCalendarDialog;
   $('#new2')?.addEventListener('click', newCalendarDialog);
   $$('[data-copy]').forEach(b => b.onclick = async () => {
