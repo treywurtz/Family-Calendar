@@ -76,8 +76,8 @@ async function settle(root) {
 
 // ------------------------------------------------------------------ printing
 
-async function printMonths(months, data = cal) {
-  if (!months.length) return toast('Pick at least one month to print.', true);
+/** Puts full-size copies of the chosen months into #print-root (used by printing and PDF making). */
+function buildPrintPages(months, data = cal) {
   const root = document.getElementById('print-root');
   const { p, w, h } = paperVars(data.calendar.paper);
   document.getElementById('page-size').textContent = `@page { size: ${p.css}; margin: ${PAGE_MARGIN}in; }`;
@@ -87,7 +87,16 @@ async function printMonths(months, data = cal) {
     year: data.year, month: m, calendar: data.calendar, events: data.events,
     theme: data.themes[m], notes: data.notes[m] || '',
   })).join('');
-  await settle(root);
+  fitCellText(root);
+  return root;
+}
+
+// Everything here runs straight away, with no waiting: iPhones only open the print window
+// if it's asked for in the same moment as the tap. (Fonts are already loaded by now,
+// because the previews on screen use them.)
+function printMonths(months, data = cal) {
+  if (!months.length) return toast('Pick at least one month to print.', true);
+  buildPrintPages(months, data);
   const prevTitle = document.title;
   document.title = `${data.calendar.title} ${data.year}`; // becomes the suggested PDF file name
   window.print();
@@ -710,16 +719,19 @@ function tabPrint(root) {
         <select id="paper">${Object.entries(PAPER).map(([k, p]) => `<option value="${k}" ${k === cal.calendar.paper ? 'selected' : ''}>${p.label}</option>`).join('')}</select></div>
       <div class="field" style="flex:0 0 auto"><button id="pall">Select all</button> <button id="pnone">Clear</button></div>
       <span style="flex:1"></span>
-      <button class="primary big" id="pgo">Print / Save as PDF</button>
+      <div class="print-actions">
+        <button class="primary big" id="pdl">Download PDF</button>
+        <button class="big" id="pgo">Print</button>
+      </div>
     </div>
-    <div class="print-help phone-only" style="margin-top:1rem"><strong>On an iPhone or iPad:</strong> tap the button above.
-      In the print screen, choose a printer to print, or tap the <strong>Share</strong> button at the top and choose
-      <strong>Save to Files</strong> to keep a PDF. If nothing opens when you're using the Home Screen icon, open the site in Safari and try again there.</div>
-    <div class="print-help computer-only" style="margin-top:1rem"><strong>To save a PDF:</strong> click the button above, then in the print window
-      <ol><li>set <em>Destination</em> (or <em>Printer</em>) to <strong>Save as PDF</strong>, or <strong>Microsoft Print to PDF</strong> on Windows,</li>
-      <li>set Layout to <strong>Landscape</strong>,</li>
+    <div class="pdf-ready" id="pready" hidden></div>
+    <div class="print-help phone-only" style="margin-top:1rem"><strong>On an iPhone or iPad:</strong> tap <strong>Download PDF</strong>.
+      When it's ready, tap <strong>Open PDF</strong>, then the <strong>Share</strong> button to print it, save it to Files, or send it to family.</div>
+    <div class="print-help computer-only" style="margin-top:1rem"><strong>Download PDF</strong> saves a PDF file straight to your computer, one page per month.
+      <br><strong>Print</strong> opens your computer's print window. There you can also choose <strong>Save as PDF</strong>; if you do,
+      <ol><li>set Layout to <strong>Landscape</strong>,</li>
       <li>under <em>More settings</em>, turn on <strong>Background graphics</strong> so the colours print,</li>
-      <li>click <strong>Save</strong>. You'll get one page per month.</li></ol></div>
+      <li>click <strong>Print</strong> or <strong>Save</strong>.</li></ol></div>
   </div>
   <div class="print-grid" id="pgrid"></div>`;
 
@@ -735,8 +747,11 @@ function tabPrint(root) {
     updateButton();
   }
   const updateButton = () => {
-    $('#pgo', root).textContent = picked.size === 12 ? 'Print / Save whole year as PDF' : `Print / Save ${picked.size} month${picked.size === 1 ? '' : 's'} as PDF`;
+    const what = picked.size === 12 ? 'whole year' : `${picked.size} month${picked.size === 1 ? '' : 's'}`;
+    if (!making) $('#pdl', root).textContent = `Download PDF (${what})`;
+    $('#pgo', root).textContent = `Print ${what}`;
     $('#pgo', root).disabled = picked.size === 0;
+    $('#pdl', root).disabled = picked.size === 0 || making;
   };
   root.addEventListener('click', e => {
     const card = e.target.closest('[data-pick]');
@@ -762,6 +777,43 @@ function tabPrint(root) {
   $('#pall', root).onclick = () => { for (let m = 1; m <= 12; m++) picked.add(m); drawGrid(); };
   $('#pnone', root).onclick = () => { picked.clear(); drawGrid(); };
   $('#pgo', root).onclick = () => printMonths([...picked].sort((a, b) => a - b));
+
+  // Download PDF: makes the file here in the browser, then offers it to open, save or share.
+  let making = false;
+  let lastUrl = null;
+  $('#pdl', root).onclick = async () => {
+    const months = [...picked].sort((a, b) => a - b);
+    if (!months.length) return toast('Pick at least one month.', true);
+    const btn = $('#pdl', root), ready = $('#pready', root);
+    making = true; btn.disabled = true; ready.hidden = true;
+    try {
+      const { makePdf } = await import('./pdf.js');
+      const pages = buildPrintPages(months);
+      const blob = await makePdf(pages, cal.calendar.paper, (done, total) => {
+        btn.textContent = done < total ? `Making PDF… ${done + 1} of ${total}` : 'Finishing…';
+      });
+      const name = `${cal.calendar.title} ${cal.year}`.replace(/[^\w .-]+/g, '').replace(/\s+/g, ' ').trim() || 'Family calendar';
+      const fileName = `${name}.pdf`;
+      if (lastUrl) URL.revokeObjectURL(lastUrl);
+      lastUrl = URL.createObjectURL(blob);
+      const file = new File([blob], fileName, { type: 'application/pdf' });
+      const canShare = navigator.canShare?.({ files: [file] });
+      ready.innerHTML = `<strong>Your PDF is ready</strong> <span class="muted small">(${months.length} page${months.length === 1 ? '' : 's'}, ${(blob.size / 1048576).toFixed(1)} MB)</span>
+        <div class="row" style="margin-top:.6rem"><a class="btn btn-primary" id="popen" href="${lastUrl}" download="${esc(fileName)}" target="_blank" rel="noopener">Open PDF</a>
+        ${canShare ? '<button id="pshare">Share or save…</button>' : ''}</div>`;
+      ready.hidden = false;
+      if (canShare) {
+        $('#pshare', root).onclick = () => navigator.share({ files: [file], title: name }).catch(() => {});
+      }
+      // On a computer, start the download straight away as well.
+      if (!matchMedia('(hover: none) and (pointer: coarse)').matches) $('#popen', root).click();
+      ready.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    } catch (err) {
+      fail(err);
+    } finally {
+      making = false; updateButton();
+    }
+  };
   drawGrid();
 }
 
