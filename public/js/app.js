@@ -2,7 +2,7 @@
 import { api } from './api.js';
 import { MONTH_NAMES, HOLIDAYS, DEFAULT_HOLIDAYS, eventLabel, daysInMonth, isWedding } from './lib/calendar-core.js';
 import { TEMPLATES, templatesForMonth, templateById } from './lib/themes.js';
-import { renderMonthPage, fitCellText, PAPER, PAGE_MARGIN, esc } from './lib/render.js';
+import { renderMonthPage, renderCoverPage, fitCellText, PAPER, PAGE_MARGIN, esc } from './lib/render.js';
 
 const app = document.getElementById('app');
 const nav = document.getElementById('nav');
@@ -67,6 +67,12 @@ function paperHtml(month, { width, data = cal, paper = data.calendar.paper } = {
   return `<div class="paper" data-month="${month}" style="--margin:${PAGE_MARGIN}in;--content-w:${w}in;--content-h:${h}in;zoom:${zoom}">${page}</div>`;
 }
 
+function coverPaperHtml(width, data = cal) {
+  const { p, w, h } = paperVars(data.calendar.paper);
+  const page = renderCoverPage({ year: data.year, calendar: data.calendar, events: data.events, templateId: data.calendar.cover_template });
+  return `<div class="paper" style="--margin:${PAGE_MARGIN}in;--content-w:${w}in;--content-h:${h}in;zoom:${width / (p.w * 96)}">${page}</div>`;
+}
+
 async function settle(root) {
   await document.fonts.ready;
   await Promise.all([...root.querySelectorAll('img')].map(img => img.complete ? null
@@ -77,13 +83,15 @@ async function settle(root) {
 // ------------------------------------------------------------------ printing
 
 /** Puts full-size copies of the chosen months into #print-root (used by printing and PDF making). */
-function buildPrintPages(months, data = cal) {
+function buildPrintPages(months, data = cal, withCover = false) {
   const root = document.getElementById('print-root');
   const { p, w, h } = paperVars(data.calendar.paper);
   document.getElementById('page-size').textContent = `@page { size: ${p.css}; margin: ${PAGE_MARGIN}in; }`;
   root.style.setProperty('--content-w', `${w}in`);
   root.style.setProperty('--content-h', `${h}in`);
-  root.innerHTML = months.map(m => renderMonthPage({
+  const cover = withCover && data.calendar.cover_template
+    ? renderCoverPage({ year: data.year, calendar: data.calendar, events: data.events, templateId: data.calendar.cover_template }) : '';
+  root.innerHTML = cover + months.map(m => renderMonthPage({
     year: data.year, month: m, calendar: data.calendar, events: data.events,
     theme: data.themes[m], notes: data.notes[m] || '',
   })).join('');
@@ -96,15 +104,16 @@ const isPhone = () => matchMedia('(hover: none) and (pointer: coarse)').matches;
 
 let lastPdfUrl = null;
 /** Builds the PDF for these months; returns what's needed to open or share it. */
-async function createPdf(months, onProgress) {
+async function createPdf(months, onProgress, withCover = false) {
   const { makePdf } = await import('./pdf.js');
-  const blob = await makePdf({ months, data: cal, paperKey: cal.calendar.paper, onProgress });
+  const cover = withCover ? cal.calendar.cover_template : null;
+  const blob = await makePdf({ months, data: cal, paperKey: cal.calendar.paper, cover, onProgress });
   const name = `${cal.calendar.title} ${cal.year}${months.length === 1 ? ` ${MONTH_NAMES[months[0] - 1]}` : ''}`
     .replace(/[^\w .-]+/g, '').replace(/\s+/g, ' ').trim() || 'Family calendar';
   if (lastPdfUrl) URL.revokeObjectURL(lastPdfUrl);
   lastPdfUrl = URL.createObjectURL(blob);
   const file = new File([blob], `${name}.pdf`, { type: 'application/pdf' });
-  return { blob, name, file, url: lastPdfUrl, canShare: !!navigator.canShare?.({ files: [file] }), pages: months.length };
+  return { blob, name, file, url: lastPdfUrl, canShare: !!navigator.canShare?.({ files: [file] }), pages: months.length + (cover ? 1 : 0) };
 }
 /** The "Your PDF is ready" box: Open PDF, plus Share where the device supports it. */
 function pdfReadyHtml(pdf) {
@@ -120,9 +129,9 @@ function wirePdfReady(el, pdf) {
 // Everything here runs straight away, with no waiting: iPhones only open the print window
 // if it's asked for in the same moment as the tap. (Fonts are already loaded by now,
 // because the previews on screen use them.)
-function printMonths(months, data = cal) {
-  if (!months.length) return toast('Pick at least one month to print.', true);
-  buildPrintPages(months, data);
+function printMonths(months, data = cal, withCover = false) {
+  if (!months.length && !withCover) return toast('Pick at least one month to print.', true);
+  buildPrintPages(months, data, withCover);
   const prevTitle = document.title;
   document.title = `${data.calendar.title} ${data.year}`; // becomes the suggested PDF file name
   window.print();
@@ -754,6 +763,11 @@ function tabPrint(root) {
       <div class="field" style="flex:0 1 260px"><label for="paper">Paper size</label>
         <select id="paper">${Object.entries(PAPER).map(([k, p]) => `<option value="${k}" ${k === cal.calendar.paper ? 'selected' : ''}>${p.label}</option>`).join('')}</select></div>
       <div class="field" style="flex:0 0 auto"><button id="pall">Select all</button> <button id="pnone">Clear</button></div>
+      <div class="field cover-pick" style="flex:0 1 330px"><label class="check" style="margin:0"><input type="checkbox" id="pcover" ${cal.calendar.cover_template ? 'checked' : ''}>
+        <span>Cover page</span></label>
+        <select id="pcovert" aria-label="Cover page theme" ${cal.calendar.cover_template ? '' : 'hidden'}>${TEMPLATES.map(t =>
+          `<option value="${t.id}" ${t.id === (cal.calendar.cover_template || 'birthday-party') ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>
+        <div class="hint">Your calendar's name and the year, with everyone's birthdays and anniversaries.</div></div>
       <span style="flex:1"></span>
       <div class="print-actions">
         <button class="primary big" id="pdl">Download PDF</button>
@@ -773,9 +787,11 @@ function tabPrint(root) {
 
   function drawGrid() {
     const grid = $('#pgrid', root);
-    grid.innerHTML = Array.from({ length: 12 }, (_, i) => i + 1).map(m => `<div class="pick ${picked.has(m) ? '' : 'off'}" data-pick="${m}">
+    const coverCard = cal.calendar.cover_template ? `<div class="pick"><label>Cover page</label><div class="pv pv-cover"></div></div>` : '';
+    grid.innerHTML = coverCard + Array.from({ length: 12 }, (_, i) => i + 1).map(m => `<div class="pick ${picked.has(m) ? '' : 'off'}" data-pick="${m}">
       <label><input type="checkbox" ${picked.has(m) ? 'checked' : ''} data-m="${m}"> ${MONTH_NAMES[m - 1]}</label><div class="pv"></div></div>`).join('');
     for (const pv of $$('.pv', grid)) {
+      if (pv.classList.contains('pv-cover')) { pv.innerHTML = coverPaperHtml(pv.clientWidth); continue; }
       const m = Number(pv.parentElement.dataset.pick);
       pv.innerHTML = paperHtml(m, { width: pv.clientWidth });
     }
@@ -783,11 +799,12 @@ function tabPrint(root) {
     updateButton();
   }
   const updateButton = () => {
-    const what = picked.size === 12 ? 'whole year' : `${picked.size} month${picked.size === 1 ? '' : 's'}`;
+    const hasCover = !!cal.calendar.cover_template;
+    const what = picked.size === 12 ? 'whole year' : picked.size === 0 ? 'cover only' : `${picked.size} month${picked.size === 1 ? '' : 's'}`;
     if (!making) $('#pdl', root).textContent = `Download PDF (${what})`;
     $('#pgo', root).textContent = `Print ${what}`;
-    $('#pgo', root).disabled = picked.size === 0;
-    $('#pdl', root).disabled = picked.size === 0 || making;
+    $('#pgo', root).disabled = picked.size === 0 && !hasCover;
+    $('#pdl', root).disabled = (picked.size === 0 && !hasCover) || making;
   };
   root.addEventListener('click', e => {
     const card = e.target.closest('[data-pick]');
@@ -812,20 +829,29 @@ function tabPrint(root) {
   });
   $('#pall', root).onclick = () => { for (let m = 1; m <= 12; m++) picked.add(m); drawGrid(); };
   $('#pnone', root).onclick = () => { picked.clear(); drawGrid(); };
-  $('#pgo', root).onclick = () => printMonths([...picked].sort((a, b) => a - b));
+  $('#pgo', root).onclick = () => printMonths([...picked].sort((a, b) => a - b), cal, !!cal.calendar.cover_template);
+  const saveCover = async value => {
+    try { cal.calendar = (await api.patch(`/api/calendars/${id}`, { cover_template: value })).calendar; drawGrid(); }
+    catch (err) { fail(err); }
+  };
+  $('#pcover', root).onchange = e => {
+    $('#pcovert', root).hidden = !e.target.checked;
+    saveCover(e.target.checked ? $('#pcovert', root).value : null);
+  };
+  $('#pcovert', root).onchange = e => saveCover(e.target.value);
 
   // Download PDF: makes the file here in the browser, then offers it to open, save or share.
   let making = false;
   if (isPhone()) $('#pgo', root).hidden = true;
   $('#pdl', root).onclick = async () => {
     const months = [...picked].sort((a, b) => a - b);
-    if (!months.length) return toast('Pick at least one month.', true);
+    if (!months.length && !cal.calendar.cover_template) return toast('Pick at least one month.', true);
     const btn = $('#pdl', root), ready = $('#pready', root);
     making = true; btn.disabled = true; ready.hidden = true;
     try {
       const pdf = await createPdf(months, (done, total) => {
         btn.textContent = done < total ? `Making PDF… ${done + 1} of ${total}` : 'Finishing…';
-      });
+      }, !!cal.calendar.cover_template);
       ready.innerHTML = pdfReadyHtml(pdf);
       wirePdfReady(ready, pdf);
       ready.hidden = false;

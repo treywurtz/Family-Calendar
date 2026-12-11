@@ -1,6 +1,6 @@
 // Builds the HTML for one printable month page. The same markup is used for the
 // on-screen preview and for printing / saving as PDF.
-import { MONTH_NAMES, monthGrid, weekdayHeaders, itemsForDate } from './calendar-core.js';
+import { MONTH_NAMES, monthGrid, weekdayHeaders, itemsForDate, coverEntries, titleScale } from './calendar-core.js';
 import { templateById, FONTS } from './themes.js';
 import { iconSvg } from './icons.js';
 
@@ -120,10 +120,38 @@ export function renderMonthPage({ year, month, calendar, events, theme, notes = 
 </section>`;
 }
 
+/**
+ * Optional first page: the calendar's name and year with theme art, and every birthday and
+ * anniversary listed month by month.
+ */
+export function renderCoverPage({ year, calendar, events, templateId }) {
+  const t = templateById(templateId);
+  const c = t.colors;
+  const style = [
+    `--ink:${c.ink}`, `--accent:${c.accent}`, `--accent-text:${c.accentText}`, `--band:${c.band}`,
+    `--line:${c.line}`, `--holiday:${c.holiday}`, `--title-font:${FONTS[t.font]}`,
+  ].join(';');
+  const months = coverEntries(year, events).map(({ month, items }) => `<div class="cover-month">
+    <div class="cover-mname">${MONTH_NAMES[month - 1]}</div>
+    <div class="cover-list">${items.length ? items.map(it => `<div class="cover-item"><b>${it.day}</b>${it.memory
+      ? '<span class="halo" role="img" aria-label="In loving memory"></span>' : ''}${esc(it.text)}</div>`).join('') : '<div class="cover-none">—</div>'}</div>
+  </div>`).join('');
+  return `<section class="cal-page cover layout-${t.layout}" style="${style}" data-month="0">
+  <header class="cal-head" style="background:${c.headerBg}">
+    ${backgroundArt(t, 1)}
+    <div class="cal-side left">${sideContent(t, 'left')}</div>
+    <h2 class="cal-title" style="font-size:${(0.52 * titleScale(calendar.title)).toFixed(3)}in">${esc(calendar.title)}</h2>
+    <div class="cal-side right">${sideContent(t, 'right')}</div>
+  </header>
+  <div class="cover-sub">${year} · Birthdays &amp; Anniversaries</div>
+  <div class="cover-grid">${months}</div>
+</section>`;
+}
+
 /** Shrink text in any day cell that has more events than fit, so nothing is cut off when printed. */
 export function fitCellText(root) {
-  for (const box of root.querySelectorAll('.cal-day, .cal-notes')) {
-    const inner = box.querySelector('.cal-items, .cal-notes-text');
+  for (const box of root.querySelectorAll('.cal-day, .cal-notes, .cover-month')) {
+    const inner = box.querySelector('.cal-items, .cal-notes-text, .cover-list');
     if (!inner) continue;
     inner.style.fontSize = '';
     let size = parseFloat(getComputedStyle(inner).fontSize);

@@ -77,6 +77,8 @@ const MIGRATIONS = [
   [`ALTER TABLE events ADD COLUMN in_memory INTEGER NOT NULL DEFAULT 0`],
   // 3 — private link for subscribing to a calendar's birthdays from a phone
   [`ALTER TABLE calendars ADD COLUMN feed_token TEXT`, `CREATE UNIQUE INDEX calendars_feed ON calendars(feed_token)`],
+  // 4 — optional cover page (theme id; empty = no cover)
+  [`ALTER TABLE calendars ADD COLUMN cover_template TEXT`],
 ];
 
 // Rows come back as plain objects; ids as ordinary numbers.

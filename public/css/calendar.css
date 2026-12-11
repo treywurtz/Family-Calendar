@@ -95,6 +95,16 @@
 .cal-notes-label { font-size: 11.5px; font-weight: 700; flex: none; }
 .cal-notes-text { flex: 1; font-size: 11px; line-height: 1.25; white-space: pre-wrap; overflow-wrap: anywhere; padding-top: 0.02in; }
 
+/* ---- cover page */
+.cover-sub { flex: none; text-align: center; font-weight: 700; font-size: 15px; letter-spacing: .03em; color: var(--ink); margin: 0.06in 0 0.1in; }
+.cover-grid { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: repeat(3, minmax(0, 1fr)); gap: 0.1in; }
+.cover-month { border: 1px solid var(--line); border-radius: 0.06in; overflow: hidden; display: flex; flex-direction: column; min-height: 0; background: #fff; }
+.cover-mname { flex: none; background: var(--accent); color: var(--accent-text); font-weight: 700; font-size: 12px; padding: 0.03in 0.08in; }
+.cover-list { flex: 1 1 auto; min-height: 0; overflow: hidden; padding: 0.04in 0.08in; font-size: 10.5px; line-height: 1.28; background: var(--band); }
+.cover-item b { display: inline-block; min-width: 1.7em; }
+.cover-item .halo { width: 1em; height: 0.4em; margin: 0 0.25em 0 0; vertical-align: 0.3em; }
+.cover-none { color: #a3a3ad; }
+
 /* ---- print: only the pages in #print-root are printed */
 #print-root { position: absolute; left: -100000px; top: 0; }
 @media print {

@@ -204,3 +204,4 @@ dialog .buttons { display: flex; justify-content: flex-end; gap: .5rem; margin-t
 
 .print-actions { display: flex; gap: .5rem; flex-wrap: wrap; }
 .pdf-ready { margin-top: 1rem; background: var(--primary-soft); border: 1px solid #c6ddd0; border-radius: 10px; padding: .8rem 1rem; }
+.cover-pick select { margin-top: .35rem; }
