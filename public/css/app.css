@@ -97,6 +97,8 @@ input[type=checkbox] { width: auto; accent-color: var(--primary); transform: sca
 /* ---- editor */
 .editor-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 1rem; }
 .editor-head h1 { margin: 0; font-size: 1.6rem; }
+.title-row { display: flex; align-items: baseline; gap: .4rem; flex-wrap: wrap; }
+.title-row .link { font-size: .9rem; }
 .year-picker { display: flex; align-items: center; gap: .25rem; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: .2rem; }
 .year-picker strong { font-family: 'Fredoka', sans-serif; font-size: 1.3rem; padding: 0 .6rem; min-width: 4.5ch; text-align: center; }
 .year-picker button { border: none; font-size: 1.2rem; padding: .3rem .7rem; }

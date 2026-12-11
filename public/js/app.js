@@ -310,7 +310,8 @@ async function viewEditor(id, tab, month) {
   if (!TABS.some(([k]) => k === tab)) tab = 'events';
   app.innerHTML = `
   <div class="editor-head">
-    <div><a href="#/calendars" class="small">‹ My calendars</a><h1>${esc(cal.calendar.title)}</h1></div>
+    <div><a href="#/calendars" class="small">‹ My calendars</a>
+      <div class="title-row"><h1>${esc(cal.calendar.title)}</h1><button class="link" id="rename" aria-label="Rename this calendar">✎ Rename</button></div></div>
     <div class="year-picker" title="Ages, anniversaries and holidays update for the year you choose">
       <button id="yprev" aria-label="Previous year">‹</button><strong id="ylabel">${cal.year}</strong><button id="ynext" aria-label="Next year">›</button>
     </div>
@@ -327,6 +328,21 @@ async function viewEditor(id, tab, month) {
   };
   $('#yprev').onclick = () => changeYear(-1);
   $('#ynext').onclick = () => changeYear(1);
+  $('#rename').onclick = () => dialog(`<h2>Rename calendar</h2>
+    <form id="rf"><div class="field"><label for="rt">Calendar name</label><input id="rt" maxlength="100" value="${esc(cal.calendar.title)}" required></div>
+    <div class="error" id="rerr"></div>
+    <div class="buttons"><button type="button" data-close="cancel">Cancel</button><button class="primary">Save</button></div></form>`, (d, done) => {
+    const input = d.querySelector('#rt');
+    input.select();
+    d.querySelector('#rf').addEventListener('submit', async e => {
+      e.preventDefault();
+      if (!input.value.trim()) { d.querySelector('#rerr').textContent = 'Please enter a name.'; return; }
+      try {
+        cal.calendar = (await api.patch(`/api/calendars/${id}`, { title: input.value })).calendar;
+        done(true); toast('Renamed.'); render();
+      } catch (err) { d.querySelector('#rerr').textContent = err.message; }
+    });
+  });
   const views = { events: tabEvents, holidays: tabHolidays, themes: tabThemes, print: tabPrint, settings: tabSettings };
   await views[tab]($('#tab'), month);
 }
