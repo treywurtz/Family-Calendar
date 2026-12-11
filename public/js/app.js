@@ -67,9 +67,12 @@ function paperHtml(month, { width, data = cal, paper = data.calendar.paper } = {
   return `<div class="paper" data-month="${month}" style="--margin:${PAGE_MARGIN}in;--content-w:${w}in;--content-h:${h}in;zoom:${zoom}">${page}</div>`;
 }
 
-function coverPaperHtml(width, data = cal) {
+// The cover uses its own theme once one is picked; until then, January's.
+const coverTemplate = (data = cal) => data.calendar.cover_template || data.themes[1]?.template_id || 'classic';
+
+function coverPaperHtml(width, data = cal, templateId = null) {
   const { p, w, h } = paperVars(data.calendar.paper);
-  const page = renderCoverPage({ year: data.year, calendar: data.calendar, events: data.events, templateId: data.calendar.cover_template });
+  const page = renderCoverPage({ year: data.year, calendar: data.calendar, templateId: templateId || coverTemplate(data) });
   return `<div class="paper" style="--margin:${PAGE_MARGIN}in;--content-w:${w}in;--content-h:${h}in;zoom:${width / (p.w * 96)}">${page}</div>`;
 }
 
@@ -90,7 +93,7 @@ function buildPrintPages(months, data = cal, withCover = false) {
   root.style.setProperty('--content-w', `${w}in`);
   root.style.setProperty('--content-h', `${h}in`);
   const cover = withCover && data.calendar.cover_template
-    ? renderCoverPage({ year: data.year, calendar: data.calendar, events: data.events, templateId: data.calendar.cover_template }) : '';
+    ? renderCoverPage({ year: data.year, calendar: data.calendar, templateId: data.calendar.cover_template }) : '';
   root.innerHTML = cover + months.map(m => renderMonthPage({
     year: data.year, month: m, calendar: data.calendar, events: data.events,
     theme: data.themes[m], notes: data.notes[m] || '',
@@ -151,7 +154,7 @@ const routes = [
   [/^\/privacy$/, () => viewPrivacy()],
   [/^\/invite\/([\w-]+)$/, m => viewInvite(m[1])],
   [/^\/owner$/, () => needUser(viewOwner)],
-  [/^\/c\/(\d+)(?:\/(\w+))?(?:\/(\d+))?$/, m => needUser(() => viewEditor(Number(m[1]), m[2] || 'events', Number(m[3]) || null))],
+  [/^\/c\/(\d+)(?:\/(\w+))?(?:\/(\d+|cover))?$/, m => needUser(() => viewEditor(Number(m[1]), m[2] || 'events', m[3] === 'cover' ? 0 : Number(m[3]) || null))],
 ];
 
 function needUser(fn) {
@@ -659,16 +662,68 @@ function tabHolidays(root) {
 
 function tabThemes(root, startMonth) {
   const id = cal.calendar.id;
-  let month = startMonth || 1;
+  let month = startMonth ?? 1; // 0 = the cover page
+  const strip = () => `<div class="month-strip with-cover"><button data-month="0" class="${month === 0 ? 'active' : ''}">Cover</button>${MONTH_NAMES.map((m, i) =>
+    `<button data-month="${i + 1}" class="${i + 1 === month ? 'active' : ''}">${m.slice(0, 3)}</button>`).join('')}</div>`;
+  const setUrl = () => history.replaceState(null, '', `#/c/${id}/themes/${month === 0 ? 'cover' : month}`);
+
+  // ---- the cover page: the calendar's name and the year, in a theme of its own
+  function drawCover() {
+    const on = !!cal.calendar.cover_template, current = coverTemplate();
+    const tplButtons = list => list.map(t => `<button class="tpl ${on && t.id === current ? 'active' : ''}" data-cover-tpl="${t.id}" title="${esc(t.name)}">
+      <div class="thumb cover-thumb" data-cthumb="${t.id}"></div><span class="name">${esc(t.name)}</span></button>`).join('');
+    const { anyMonth } = templatesForMonth(1);
+    const rest = TEMPLATES.filter(t => !anyMonth.includes(t));
+    root.innerHTML = `${strip()}
+    <div class="split themes-split">
+      <div class="stack">
+        <div class="card">
+          <h2>Cover page</h2>
+          <p class="muted small">An optional first page with your calendar's name and the year, in big letters.</p>
+          <label class="check edit-only"><input type="checkbox" id="coveron" ${on ? 'checked' : ''}> <span>Print a cover page</span></label>
+          ${canEdit() ? '' : `<p class="small">${on ? 'This calendar has a cover page.' : 'This calendar has no cover page.'}</p>`}
+        </div>
+        <div class="card edit-only">
+          <h2>Cover theme</h2>
+          <p class="muted small">Picking one also turns the cover page on.</p>
+          <div class="tpl-grid">${tplButtons(anyMonth)}</div>
+          <details style="margin-top:1rem" open><summary><strong>More themes</strong></summary>
+            <div class="tpl-grid" style="margin-top:.6rem">${tplButtons(rest)}</div></details>
+        </div>
+      </div>
+      <div class="sticky preview-col">
+        <div class="toolbar"><strong>Preview</strong>${on ? '' : ' <span class="muted small">(not printed until you turn it on)</span>'}<span style="flex:1"></span>
+          <button id="prevm" aria-label="Previous month">‹</button><button id="nextm" aria-label="Next month">›</button></div>
+        <div class="preview-wrap" id="preview"></div>
+      </div>
+    </div>`;
+    const box = $('#preview', root);
+    box.innerHTML = coverPaperHtml(box.clientWidth - 32);
+    settle(box);
+    // thumbnails: a small cover in each theme (drawn as they scroll into view, there are many)
+    const io = new IntersectionObserver(entries => {
+      for (const en of entries) {
+        if (!en.isIntersecting) continue;
+        const el = en.target; io.unobserve(el);
+        el.innerHTML = coverPaperHtml(el.clientWidth || 170, cal, el.dataset.cthumb);
+        fitCellText(el);
+      }
+    }, { rootMargin: '200px' });
+    for (const el of $$('[data-cthumb]', root)) io.observe(el);
+  }
+  async function saveCover(value) {
+    try { cal.calendar = (await api.patch(`/api/calendars/${id}`, { cover_template: value })).calendar; draw(); }
+    catch (err) { fail(err); }
+  }
 
   function draw() {
+    if (month === 0) return drawCover();
     const theme = cal.themes[month];
     const { suggested, anyMonth } = templatesForMonth(month);
     const others = TEMPLATES.filter(t => !suggested.includes(t) && !anyMonth.includes(t));
     const tplButtons = list => list.map(t => `<button class="tpl ${t.id === theme.template_id ? 'active' : ''}" data-tpl="${t.id}" title="${esc(t.name)}">
       <div class="thumb" data-thumb="${t.id}"></div><span class="name">${esc(t.name)}</span></button>`).join('');
-    root.innerHTML = `
-    <div class="month-strip">${MONTH_NAMES.map((m, i) => `<button data-month="${i + 1}" class="${i + 1 === month ? 'active' : ''}">${m.slice(0, 3)}</button>`).join('')}</div>
+    root.innerHTML = `${strip()}
     <div class="split themes-split">
       <div class="stack">
         <div class="card edit-only">
@@ -724,12 +779,14 @@ function tabThemes(root, startMonth) {
 
   root.onclick = async e => {
     const mb = e.target.closest('[data-month]');
-    if (mb) { month = Number(mb.dataset.month); history.replaceState(null, '', `#/c/${id}/themes/${month}`); return draw(); }
+    if (mb) { month = Number(mb.dataset.month); setUrl(); return draw(); }
+    const cb = e.target.closest('[data-cover-tpl]');
+    if (cb) return saveCover(cb.dataset.coverTpl);
     const tb = e.target.closest('[data-tpl]');
     if (tb) return saveTheme({ template_id: tb.dataset.tpl });
     if (e.target.id === 'prevm' || e.target.id === 'nextm') {
-      month = ((month - 1 + (e.target.id === 'nextm' ? 1 : 11)) % 12) + 1;
-      history.replaceState(null, '', `#/c/${id}/themes/${month}`);
+      month = (month + (e.target.id === 'nextm' ? 1 : 12)) % 13; // goes Cover, Jan … Dec, Cover
+      setUrl();
       return draw();
     }
     if (e.target.id === 'printone') {
@@ -750,6 +807,9 @@ function tabThemes(root, startMonth) {
         toast('Theme applied to every month.'); draw();
       } catch (err) { fail(err); }
     }
+  };
+  root.onchange = e => {
+    if (e.target.id === 'coveron') saveCover(e.target.checked ? coverTemplate() : null);
   };
   root.oninput = e => {
     if (e.target.id !== 'notes') return;
@@ -774,11 +834,9 @@ function tabPrint(root) {
       <div class="field" style="flex:0 1 260px"><label for="paper">Paper size</label>
         <select id="paper">${Object.entries(PAPER).map(([k, p]) => `<option value="${k}" ${k === cal.calendar.paper ? 'selected' : ''}>${p.label}</option>`).join('')}</select></div>
       <div class="field" style="flex:0 0 auto"><button id="pall">Select all</button> <button id="pnone">Clear</button></div>
-      <div class="field cover-pick edit-only" style="flex:0 1 330px"><label class="check" style="margin:0"><input type="checkbox" id="pcover" ${cal.calendar.cover_template ? 'checked' : ''}>
+      <div class="field cover-pick edit-only" style="flex:0 1 300px"><label class="check" style="margin:0"><input type="checkbox" id="pcover" ${cal.calendar.cover_template ? 'checked' : ''}>
         <span>Cover page</span></label>
-        <select id="pcovert" aria-label="Cover page theme" ${cal.calendar.cover_template ? '' : 'hidden'}>${TEMPLATES.map(t =>
-          `<option value="${t.id}" ${t.id === (cal.calendar.cover_template || 'birthday-party') ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>
-        <div class="hint">Your calendar's name and the year, with everyone's birthdays and anniversaries.</div></div>
+        <div class="hint">Your calendar's name and the year. <a href="#/c/${id}/themes/cover">Change its theme</a></div></div>
       <span style="flex:1"></span>
       <div class="print-actions">
         <button class="primary big" id="pdl">Download PDF</button>
@@ -846,11 +904,7 @@ function tabPrint(root) {
     try { cal.calendar = (await api.patch(`/api/calendars/${id}`, { cover_template: value })).calendar; drawGrid(); }
     catch (err) { fail(err); }
   };
-  $('#pcover', root).onchange = e => {
-    $('#pcovert', root).hidden = !e.target.checked;
-    saveCover(e.target.checked ? $('#pcovert', root).value : null);
-  };
-  $('#pcovert', root).onchange = e => saveCover(e.target.value);
+  $('#pcover', root).onchange = e => saveCover(e.target.checked ? coverTemplate() : null);
 
   // Download PDF: makes the file here in the browser, then offers it to open, save or share.
   let making = false;

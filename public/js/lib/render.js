@@ -1,6 +1,6 @@
 // Builds the HTML for one printable month page. The same markup is used for the
 // on-screen preview and for printing / saving as PDF.
-import { MONTH_NAMES, monthGrid, weekdayHeaders, itemsForDate, coverEntries, titleScale } from './calendar-core.js';
+import { MONTH_NAMES, monthGrid, weekdayHeaders, itemsForDate, titleScale } from './calendar-core.js';
 import { templateById, FONTS } from './themes.js';
 import { iconSvg } from './icons.js';
 
@@ -120,38 +120,98 @@ export function renderMonthPage({ year, month, calendar, events, theme, notes = 
 </section>`;
 }
 
-/**
- * Optional first page: the calendar's name and year with theme art, and every birthday and
- * anniversary listed month by month.
- */
-export function renderCoverPage({ year, calendar, events, templateId }) {
+// ------------------------------------------------------------------ cover page
+// The optional first page: the calendar's name and the year, big, with the theme's pictures.
+// The art is one SVG (used as-is on screen and drawn onto the PDF canvas); the two lines of
+// text are placed from coverLayout() so the web page and the PDF match.
+
+const inner = svg => svg.replace(/^<svg[^>]*>|<\/svg>$/g, '');
+
+/** A theme's colour for the year and frame; pale accents (meant as a background) fall back to the ink colour. */
+export function coverAccent(t) {
+  const hex = /^#([0-9a-f]{6})$/i.exec(t.colors.accent);
+  if (!hex) return t.colors.accent;
+  const [r, g, b] = [0, 2, 4].map(i => parseInt(hex[1].slice(i, i + 2), 16) / 255);
+  const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return lum > 0.62 ? t.colors.ink : t.colors.accent;
+}
+
+/** Where things go on the cover, in inches from the top-left of the printable area. */
+export function coverLayout(t, title, wIn, hIn) {
+  const hasIcons = t.icons.length > 0;
+  return {
+    frame: 0.12,
+    titleY: hIn * (hasIcons ? 0.52 : 0.42),
+    titleSize: 0.9 * titleScale(title),
+    yearY: hIn * (hasIcons ? 0.68 : 0.6),
+    yearSize: 1.15,
+    maxTextW: wIn - 1.2,
+  };
+}
+
+/** The cover's frame and pictures as one SVG, drawn in hundredths of an inch. */
+export function coverArt(t, wIn, hIn) {
+  const S = 100, W = Math.round(wIn * S), H = Math.round(hIn * S);
+  const L = coverLayout(t, '', wIn, hIn), f = L.frame * S, c = t.colors;
+  const icon = (id, x, y, size, colors = t.art) =>
+    `<svg x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${size.toFixed(1)}" height="${size.toFixed(1)}" viewBox="0 0 100 100">${inner(iconSvg(id, colors))}</svg>`;
+  let out = `<rect x="${f}" y="${f}" width="${W - 2 * f}" height="${H - 2 * f}" rx="${0.16 * S}" fill="${c.band}" stroke="${coverAccent(t)}" stroke-width="${0.05 * S}"/>`;
+  out += `<rect x="${f + 0.13 * S}" y="${f + 0.13 * S}" width="${W - 2 * f - 0.26 * S}" height="${H - 2 * f - 0.26 * S}" rx="${0.1 * S}" fill="none" stroke="${coverAccent(t)}" stroke-width="${0.012 * S}" opacity="0.55"/>`;
+  const inW = W - 2 * f - 0.4 * S, inX = f + 0.2 * S;
+  if (t.layout === 'scatter') {
+    const r = rng(t.id.length * 31 + 7);
+    let dots = '';
+    for (let i = 0; i < 46; i++) {
+      const size = 0.28 * S + r() * 0.32 * S;
+      dots += icon(t.icons[i % t.icons.length], inX + r() * (inW - size), f + 0.25 * S + r() * (H - 2 * f - 0.5 * S - size), size);
+    }
+    out += `<g opacity="0.16">${dots}</g>`;
+  }
+  if (t.layout === 'garland' || t.layout === 'border') {
+    const h = inW * 140 / 1000;
+    const y = t.layout === 'garland' ? f + 0.18 * S : H - f - 0.16 * S - h;
+    out += `<svg x="${inX}" y="${y.toFixed(1)}" width="${inW}" height="${h.toFixed(1)}" viewBox="0 0 1000 140">${inner(backgroundArt(t, 1))}</svg>`;
+  }
+  if (t.layout === 'flank') { // small clusters in the bottom corners
+    const sizes = [0.55, 0.7, 0.6].map(k => k * S), gap = 0.05 * S, bottom = H - f - 0.3 * S;
+    const total = sizes.reduce((a, b) => a + b, 0) + 2 * gap;
+    for (const [x0, order] of [[f + 0.35 * S, [0, 1, 2]], [W - f - 0.35 * S - total, [2, 1, 0]]]) {
+      let x = x0;
+      order.forEach(i => { out += icon(t.icons[i], x, bottom - sizes[i], sizes[i]); x += sizes[i] + gap; });
+    }
+  }
+  if (t.icons.length) { // the three pictures together above the title
+    const sizes = [0.85, 1.15, 0.95].map(k => k * S), gap = 0.1 * S;
+    const total = sizes.reduce((a, b) => a + b, 0) + 2 * gap;
+    const bottom = (L.titleY - L.titleSize * 0.62) * S;
+    let x = (W - total) / 2;
+    sizes.forEach((size, i) => { out += icon(t.icons[i], x, bottom - size, size); x += size + gap; });
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" class="cover-art" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" preserveAspectRatio="none" aria-hidden="true">${out}</svg>`;
+}
+
+export function renderCoverPage({ year, calendar, templateId }) {
   const t = templateById(templateId);
   const c = t.colors;
-  const style = [
-    `--ink:${c.ink}`, `--accent:${c.accent}`, `--accent-text:${c.accentText}`, `--band:${c.band}`,
-    `--line:${c.line}`, `--holiday:${c.holiday}`, `--title-font:${FONTS[t.font]}`,
-  ].join(';');
-  const months = coverEntries(year, events).map(({ month, items }) => `<div class="cover-month">
-    <div class="cover-mname">${MONTH_NAMES[month - 1]}</div>
-    <div class="cover-list">${items.length ? items.map(it => `<div class="cover-item"><b>${it.day}</b>${it.memory
-      ? '<span class="halo" role="img" aria-label="In loving memory"></span>' : ''}${esc(it.text)}</div>`).join('') : '<div class="cover-none">—</div>'}</div>
-  </div>`).join('');
-  return `<section class="cal-page cover layout-${t.layout}" style="${style}" data-month="0">
-  <header class="cal-head" style="background:${c.headerBg}">
-    ${backgroundArt(t, 1)}
-    <div class="cal-side left">${sideContent(t, 'left')}</div>
-    <h2 class="cal-title" style="font-size:${(0.52 * titleScale(calendar.title)).toFixed(3)}in">${esc(calendar.title)}</h2>
-    <div class="cal-side right">${sideContent(t, 'right')}</div>
-  </header>
-  <div class="cover-sub">${year} · Birthdays &amp; Anniversaries</div>
-  <div class="cover-grid">${months}</div>
+  const paper = PAPER[calendar.paper] || PAPER.letter;
+  const wIn = paper.w - 2 * PAGE_MARGIN, hIn = paper.h - 2 * PAGE_MARGIN;
+  const L = coverLayout(t, calendar.title, wIn, hIn);
+  const style = [`--ink:${c.ink}`, `--accent:${coverAccent(t)}`, `--title-font:${FONTS[t.font]}`].join(';');
+  return `<section class="cal-page cover" style="${style}" data-month="0">
+  ${coverArt(t, wIn, hIn)}
+  <div class="cover-text" style="top:${L.titleY}in;font-size:${L.titleSize.toFixed(3)}in;max-width:${L.maxTextW}in">${esc(calendar.title)}</div>
+  <div class="cover-text cover-year" style="top:${L.yearY}in;font-size:${L.yearSize}in">${year}</div>
 </section>`;
 }
 
 /** Shrink text in any day cell that has more events than fit, so nothing is cut off when printed. */
 export function fitCellText(root) {
-  for (const box of root.querySelectorAll('.cal-day, .cal-notes, .cover-month')) {
-    const inner = box.querySelector('.cal-items, .cal-notes-text, .cover-list');
+  for (const el of root.querySelectorAll('.cover-text')) { // a very long name: shrink to one line
+    let size = parseFloat(el.style.fontSize) * 96, guard = 0;
+    while (el.scrollWidth > el.clientWidth + 1 && guard++ < 40) { size *= 0.95; el.style.fontSize = `${size}px`; }
+  }
+  for (const box of root.querySelectorAll('.cal-day, .cal-notes')) {
+    const inner = box.querySelector('.cal-items, .cal-notes-text');
     if (!inner) continue;
     inner.style.fontSize = '';
     let size = parseFloat(getComputedStyle(inner).fontSize);

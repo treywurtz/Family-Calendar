@@ -134,20 +134,7 @@ export function holidaysOn(year, month, day, enabledIds) {
   });
 }
 
-/** Every family event in each month of a year, for the cover page: [{month, items:[{day,text,memory}]}]. */
-export function coverEntries(year, events) {
-  return MONTH_NAMES.map((_, i) => {
-    const month = i + 1, items = [];
-    for (let day = 1; day <= daysInMonth(year, month); day++) {
-      for (const ev of events) {
-        if (eventFallsOn(ev, year, month, day)) items.push({ day, text: eventLabel(ev, year), memory: !!ev.in_memory });
-      }
-    }
-    return { month, items };
-  });
-}
-
-/** Long titles (e.g. a family name on the cover) are drawn smaller so they fit beside the art. */
+/** Long titles (e.g. a family name on the cover) are drawn smaller so they fit. */
 export const titleScale = text => Math.max(0.5, Math.min(1, 16 / Math.max(1, String(text).length)));
 
 // ---------------------------------------------------------------- month grid

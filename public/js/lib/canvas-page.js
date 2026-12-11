@@ -1,10 +1,10 @@
 // Draws one month page onto a canvas, matching the printed page (calendar.css) as closely
 // as possible. Used to make PDFs: drawing directly works the same on every browser,
 // including iPhone Safari, where "photographing" the web page lost its layout.
-import { MONTH_NAMES, monthGrid, weekdayHeaders, itemsForDate, coverEntries, titleScale } from './calendar-core.js';
+import { MONTH_NAMES, monthGrid, weekdayHeaders, itemsForDate } from './calendar-core.js';
 import { templateById, FONTS } from './themes.js';
 import { iconSvg } from './icons.js';
-import { backgroundArt } from './render.js';
+import { backgroundArt, coverArt, coverLayout, coverAccent } from './render.js';
 
 const PX = 1 / 96; // one CSS pixel, in inches
 const BODY_FONT = "'Nunito', 'Segoe UI', Arial, sans-serif";
@@ -242,58 +242,26 @@ export async function drawMonthPage(ctx, { year, month, calendar, events, theme,
 }
 
 /** The optional cover page (matches renderCoverPage / .cover-* in calendar.css). */
-export async function drawCoverPage(ctx, { year, calendar, events, templateId, wIn, hIn, dpi }) {
+export async function drawCoverPage(ctx, { year, calendar, templateId, wIn, hIn, dpi }) {
   const t = templateById(templateId);
   const c = t.colors;
-  const u = dpi, px = n => n * PX * u, W = wIn * u, H = hIn * u;
+  const u = dpi, W = wIn * u, H = hIn * u;
+  const L = coverLayout(t, calendar.title, wIn, hIn);
   ctx.save();
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
-  const headH = await drawHeader(ctx, t, { month: 1, title: calendar.title, scale: titleScale(calendar.title), W, u });
-  // subtitle
-  ctx.fillStyle = c.ink; ctx.textAlign = 'center';
-  ctx.font = `700 ${px(15)}px ${BODY_FONT}`;
-  const subTop = headH + 0.06 * u;
-  ctx.fillText(`${year} · Birthdays & Anniversaries`, W / 2, subTop + px(15) * 0.95);
-  // 4 × 3 month boxes
-  const gridTop = subTop + px(15) * 1.35 + 0.1 * u, gap = 0.1 * u;
-  const bw = (W - 3 * gap) / 4, bh = (H - gridTop - 2 * gap) / 3, r = 0.06 * u;
-  const nameH = px(12) * 1.35 + 0.06 * u;
-  coverEntries(year, events).forEach(({ month, items }, i) => {
-    const x = (i % 4) * (bw + gap), y = gridTop + Math.floor(i / 4) * (bh + gap);
-    ctx.save();
-    ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x, y, bw, bh, r) : ctx.rect(x, y, bw, bh); ctx.clip();
-    ctx.fillStyle = c.band; ctx.fillRect(x, y, bw, bh);
-    ctx.fillStyle = c.accent; ctx.fillRect(x, y, bw, nameH);
-    ctx.fillStyle = c.accentText; ctx.textAlign = 'left';
-    ctx.font = `700 ${px(12)}px ${BODY_FONT}`;
-    ctx.fillText(MONTH_NAMES[month - 1], x + 0.08 * u, y + 0.03 * u + px(12) * 1.0);
-    // the list, shrunk to fit if a month is busy
-    const listTop = y + nameH + 0.04 * u, listH = bh - nameH - 0.08 * u, left = x + 0.08 * u, maxW = bw - 0.16 * u;
-    let size = px(10.5), rows;
-    for (let tries = 0; tries < 30; tries++) {
-      ctx.font = `400 ${size}px ${BODY_FONT}`;
-      const dayW = ctx.measureText('00').width * 1.0 + size * 0.7, haloW = size * 1.25;
-      rows = items.map(it => ({ it, dayW, haloW: it.memory ? haloW : 0, lines: wrapLines(ctx, it.text, maxW - dayW - (it.memory ? haloW : 0)) }));
-      const total = rows.reduce((a, r2) => a + r2.lines.length * size * 1.28, 0);
-      if (total <= listH || size <= px(6)) break;
-      size -= px(0.5);
-    }
-    let ty = listTop;
-    if (!items.length) { ctx.fillStyle = '#a3a3ad'; ctx.font = `400 ${size}px ${BODY_FONT}`; ctx.fillText('—', left, ty + size * 1.0); }
-    for (const { it, dayW, haloW, lines } of rows) {
-      ctx.fillStyle = c.ink;
-      ctx.font = `700 ${size}px ${BODY_FONT}`; ctx.fillText(String(it.day), left, ty + size * 1.0);
-      ctx.font = `400 ${size}px ${BODY_FONT}`;
-      if (it.memory) {
-        ctx.save(); ctx.strokeStyle = '#d4a72c'; ctx.lineWidth = size * 0.13; ctx.beginPath();
-        ctx.ellipse(left + dayW + size * 0.5, ty + size * 0.62, size * 0.45, size * 0.15, 0, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
-      }
-      lines.forEach((line, n) => { ctx.fillText(line, left + dayW + haloW, ty + size * 1.0 + n * size * 1.28); });
-      ty += lines.length * size * 1.28;
-    }
-    ctx.restore();
-    ctx.strokeStyle = c.line; ctx.lineWidth = px(1);
-    ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x + px(0.5), y + px(0.5), bw - px(1), bh - px(1), r) : ctx.rect(x, y, bw, bh); ctx.stroke();
-  });
+  ctx.drawImage(await svgImage(coverArt(t, wIn, hIn).replace(/ class="[^"]*"/, '')), 0, 0, W, H);
+  // Each line is centred on its y the way CSS centres a line-height:1 line box.
+  const line = (text, centerY, sizeIn, color, maxW) => {
+    let size = sizeIn * u;
+    ctx.font = `normal ${size}px ${FONTS[t.font]}`;
+    const w = ctx.measureText(text).width;
+    if (maxW && w > maxW * u) { size *= (maxW * u) / w; ctx.font = `normal ${size}px ${FONTS[t.font]}`; }
+    const m = ctx.measureText(text);
+    const A = m.fontBoundingBoxAscent ?? size * 0.8, D = m.fontBoundingBoxDescent ?? size * 0.2;
+    ctx.fillStyle = color; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+    ctx.fillText(text, W / 2, centerY * u + (A - D) / 2);
+  };
+  line(calendar.title, L.titleY, L.titleSize, c.ink, L.maxTextW);
+  line(String(year), L.yearY, L.yearSize, coverAccent(t));
   ctx.restore();
 }
