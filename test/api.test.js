@@ -122,10 +122,17 @@ test('password reset, login limits, owner numbers', async () => {
     for (let i = 0; i < 10; i++) await anon.call('POST', '/api/auth/login', { email: 'owner@x.com', password: 'wrong' });
     assert.equal((await anon.call('POST', '/api/auth/login', { email: 'owner@x.com', password: 'password1' })).status, 429);
     assert.equal((await anon.call('POST', '/api/auth/login', { email: 'other@x.com', password: 'newpassword9' })).status, 200);
+    // the owner is told about new sign-ups (totals only), at most 25 a day
+    const notices = () => logged.filter(l => l.includes('New sign-up on Family Calendar Maker'));
+    assert.equal(notices().length, 1, 'one notice for other@x.com, none for the owner signing up');
+    assert.ok(!notices()[0].includes('other@x.com'), 'notice never names who signed up');
     // many sign-ups from one address still work
     for (let i = 0; i < 40; i++) {
       assert.equal((await client(base).call('POST', '/api/auth/signup', { email: `fan${i}@x.com`, password: 'password1' })).status, 201);
     }
+    await new Promise(r => setTimeout(r, 300));
+    assert.equal(notices().length, 25, 'notices stop at 25 a day');
+    assert.ok(notices()[24].includes("That's 25 of these today"));
   } finally {
     console.log = origLog;
     server.close();

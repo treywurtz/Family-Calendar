@@ -21,6 +21,30 @@ function resetEmailHtml(name, link) {
   <p style="font-size:14px;color:#6b6b76">If this wasn't you, you can ignore this email. Your password won't change.</p></div>`;
 }
 
+// Tells the site owner (OWNER_EMAIL) when someone new signs up. Totals only: the email never
+// includes who signed up. At most 25 a day so a busy day can't flood the inbox or use up the
+// daily email allowance that password resets also need. Set NOTIFY_SIGNUPS=off to stop them.
+const notified = { day: '', count: 0 };
+const DAILY_NOTICE_LIMIT = 25;
+async function notifyOwnerOfSignup(db, newEmail, req) {
+  const owner = (process.env.OWNER_EMAIL || '').trim();
+  if (!owner || process.env.NOTIFY_SIGNUPS === 'off' || newEmail.toLowerCase() === owner.toLowerCase()) return;
+  const today = new Date().toISOString().slice(0, 10);
+  if (notified.day !== today) { notified.day = today; notified.count = 0; }
+  if (notified.count >= DAILY_NOTICE_LIMIT) return;
+  notified.count++;
+  const { n: total } = await db.get('SELECT COUNT(*) AS n FROM users');
+  const { n: todayCount } = await db.get("SELECT COUNT(*) AS n FROM users WHERE date(created_at) = date('now')");
+  const base = (process.env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
+  const last = notified.count === DAILY_NOTICE_LIMIT
+    ? `\n\nThat's ${DAILY_NOTICE_LIMIT} of these today, so the rest of today's sign-ups won't send an email. See them all on your Owner page.` : '';
+  await sendMail({
+    to: owner,
+    subject: `New sign-up on Family Calendar Maker (${total} total)`,
+    text: `Someone just created an account on Family Calendar Maker.\n\nTotal accounts: ${total}\nNew today: ${todayCount}${last}\n\nOwner page: ${base}/#/owner`,
+  });
+}
+
 export function authMiddleware(db) {
   return async (req, _res, next) => {
     try {
@@ -92,6 +116,7 @@ export function authRouter(db, { secureCookies }) {
     const { lastInsertRowid: id } = await db.run('INSERT INTO users (email, name, password_hash) VALUES (?,?,?)', [email, name, passwordHash]);
     await startSession(res, id);
     res.status(201).json({ user: { id, email, name } });
+    notifyOwnerOfSignup(db, email, req).catch(err => console.error('Sign-up notice failed:', err.message));
   });
 
   r.post('/login', loginLimiter, async (req, res) => {
