@@ -1,0 +1,92 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { ordinal, eventLabel, monthGrid, holidaysOn, HOLIDAYS, easter, itemsForDate, DEFAULT_HOLIDAYS } from '../public/js/lib/calendar-core.js';
+import { parseCalendarWorkbook, parseEventsCsv, eventsToCsv } from '../src/import.js';
+import { TEMPLATES, TEMPLATE_IDS, templatesForMonth } from '../public/js/lib/themes.js';
+import { ICONS } from '../public/js/lib/icons.js';
+
+test('ordinals match the spreadsheet', () => {
+  assert.deepEqual([1, 2, 3, 4, 11, 12, 13, 21, 22, 23, 100, 101, 111, 112].map(ordinal),
+    ['1st', '2nd', '3rd', '4th', '11th', '12th', '13th', '21st', '22nd', '23rd', '100th', '101st', '111th', '112th']);
+});
+
+test('event labels', () => {
+  assert.equal(eventLabel({ name: "Sam's", event_type: 'Birthday', year_started: 1999 }, 2027), "Sam's 28th Birthday");
+  assert.equal(eventLabel({ name: "Max's", event_type: 'Birthday', year_started: 2027 }, 2027), "Max's Birthday");
+  assert.equal(eventLabel({ name: "Nora's", event_type: 'Birthday', year_started: null }, 2027), "Nora's Birthday");
+  assert.equal(eventLabel({ name: "Nora's", event_type: 'Birthday', year_started: 1971, hide_number: 1 }, 2027), "Nora's Birthday");
+});
+
+test('grid matches the May 2027 page of the spreadsheet', () => {
+  const g = monthGrid(2027, 5, 'sunday');
+  assert.deepEqual(g[0].map(c => c.day), [25, 26, 27, 28, 29, 30, 1]);
+  assert.deepEqual(g[5].slice(0, 2).map(c => c.day), [30, 31]);
+  const m = monthGrid(2027, 5, 'monday');
+  assert.equal(m[0][0].dow, 1);
+});
+
+test('31-day months never spill past the two day cells of the last row', () => {
+  for (let y = 2020; y < 2060; y++) for (let mo = 1; mo <= 12; mo++) for (const ws of ['sunday', 'monday']) {
+    const g = monthGrid(y, mo, ws);
+    const inLastRowAfter2 = g[5].slice(2).filter(c => c.inMonth);
+    assert.equal(inLastRowAfter2.length, 0, `${y}-${mo} ${ws}`);
+  }
+});
+
+test('floating holidays', () => {
+  const on = (y, id) => { const h = HOLIDAYS.find(x => x.id === id).date(y); return `${h.month}/${h.day}`; };
+  assert.equal(on(2027, 'mothers-day'), '5/9');
+  assert.equal(on(2028, 'mothers-day'), '5/14');
+  assert.equal(on(2027, 'fathers-day'), '6/20');
+  assert.equal(on(2027, 'thanksgiving'), '11/25');
+  assert.equal(on(2028, 'thanksgiving'), '11/23');
+  assert.equal(on(2027, 'memorial-day'), '5/31');
+  assert.equal(on(2027, 'labor-day'), '9/6');
+  assert.equal(on(2027, 'grandparents-day'), '9/12');
+  assert.deepEqual(easter(2027), { month: 3, day: 28 });
+  assert.deepEqual(easter(2028), { month: 4, day: 16 });
+  assert.equal(holidaysOn(2027, 5, 9, DEFAULT_HOLIDAYS)[0].name, "Mother's Day");
+});
+
+test('Feb 29 events show on Feb 28 in other years', () => {
+  const ev = [{ month: 2, day: 29, name: "Leap's", event_type: 'Birthday', year_started: 2000 }];
+  assert.equal(itemsForDate({ year: 2027, month: 2, day: 28 }, ev, []).length, 1);
+  assert.equal(itemsForDate({ year: 2028, month: 2, day: 28 }, ev, []).length, 0);
+  assert.equal(itemsForDate({ year: 2028, month: 2, day: 29 }, ev, []).length, 1);
+});
+
+test('imports the original calendar workbook', async () => {
+  const r = await parseCalendarWorkbook(fs.readFileSync(new URL('./fixtures/sample-calendar.xlsx', import.meta.url)));
+  assert.equal(r.year, 2027);
+  assert.equal(r.weekStart, 'sunday');
+  assert.equal(r.events.length + 0, 69);
+  assert.ok(r.holidays.includes('mothers-day') && r.holidays.includes('independence-day') && r.holidays.includes('thanksgiving'));
+  const pam = r.events.find(e => e.name === "Alex's");
+  assert.deepEqual(pam, { month: 1, day: 12, year_started: 1971, name: "Alex's", event_type: 'Birthday' });
+});
+
+test('CSV round trip', () => {
+  const evs = [{ month: 3, day: 6, year_started: 1997, name: 'Leo, Jr\'s', event_type: 'Birthday', only_year: null, hide_number: 0 },
+    { month: 7, day: 4, year_started: null, name: 'Reunion "big"', event_type: '', only_year: 2027, hide_number: 1 }];
+  assert.deepEqual(parseEventsCsv(eventsToCsv(evs)), evs);
+});
+
+test('templates are valid and every month has at least four', () => {
+  for (const t of TEMPLATES) for (const i of t.icons) assert.ok(ICONS[i], `${t.id} uses unknown icon ${i}`);
+  assert.equal(TEMPLATE_IDS.size, TEMPLATES.length);
+  for (let m = 1; m <= 12; m++) assert.ok(templatesForMonth(m).suggested.length >= 4, `month ${m}`);
+});
+
+test('a wedding turns into an anniversary the year after', () => {
+  const w = { month: 6, day: 27, name: "Sam and Jamie's", event_type: 'Wedding', year_started: 2027 };
+  assert.equal(eventLabel(w, 2027), "Sam and Jamie's Wedding");
+  assert.equal(eventLabel(w, 2028), "Sam and Jamie's 1st Anniversary");
+  assert.equal(eventLabel(w, 2052), "Sam and Jamie's 25th Anniversary");
+  assert.equal(eventLabel({ ...w, hide_number: 1 }, 2030), "Sam and Jamie's Anniversary");
+  assert.equal(itemsForDate({ year: 2026, month: 6, day: 27 }, [w], []).length, 0, 'not shown before the wedding');
+  assert.equal(itemsForDate({ year: 2027, month: 6, day: 27 }, [w], [])[0].text, "Sam and Jamie's Wedding");
+  assert.equal(eventLabel({ ...w, event_type: ' wedding ' }, 2029), "Sam and Jamie's 2nd Anniversary");
+  assert.equal(eventLabel({ ...w, event_type: 'Wedding Shower' }, 2029), "Sam and Jamie's 2nd Wedding Shower", 'only the exact word Wedding converts');
+});
+

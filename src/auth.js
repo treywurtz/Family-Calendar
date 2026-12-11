@@ -1,0 +1,151 @@
+// Accounts: sign up, log in, log out, password reset. Sessions are random tokens
+// in an httpOnly cookie; only a SHA-256 hash of each token is stored.
+import express from 'express';
+import bcrypt from 'bcryptjs';
+import crypto from 'node:crypto';
+import { rateLimit } from 'express-rate-limit';
+import { sendMail } from './mailer.js';
+
+const SESSION_DAYS = 60;
+const COOKIE = 'fcm_session';
+const hash = t => crypto.createHash('sha256').update(t).digest('hex');
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export function authMiddleware(db) {
+  return async (req, _res, next) => {
+    try {
+      const token = req.cookies?.[COOKIE];
+      req.user = token
+        ? (await db.get(`SELECT u.id, u.email, u.name FROM sessions s JOIN users u ON u.id = s.user_id
+            WHERE s.token_hash = ? AND s.expires_at > ?`, [hash(token), Date.now()])) || null
+        : null;
+      next();
+    } catch (err) { next(err); }
+  };
+}
+
+export function requireUser(req, res, next) {
+  if (!req.user) return res.status(401).json({ error: 'Please log in.' });
+  next();
+}
+
+/** Removes a user and everything they own. */
+export async function deleteUserData(db, userId) {
+  const inCals = 'calendar_id IN (SELECT id FROM calendars WHERE user_id = ?)';
+  await db.batch([
+    [`DELETE FROM month_notes WHERE ${inCals}`, [userId]],
+    [`DELETE FROM month_themes WHERE ${inCals}`, [userId]],
+    [`DELETE FROM events WHERE ${inCals}`, [userId]],
+    ['DELETE FROM calendars WHERE user_id = ?', [userId]],
+    ['DELETE FROM sessions WHERE user_id = ?', [userId]],
+    ['DELETE FROM password_resets WHERE user_id = ?', [userId]],
+    ['DELETE FROM users WHERE id = ?', [userId]],
+  ]);
+}
+
+export function authRouter(db, { secureCookies }) {
+  const r = express.Router();
+  const limiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 30, standardHeaders: true, legacyHeaders: false,
+    message: { error: 'Too many attempts. Please wait a few minutes and try again.' } });
+
+  async function startSession(res, userId) {
+    const token = crypto.randomBytes(32).toString('base64url');
+    const expires = Date.now() + SESSION_DAYS * 864e5;
+    await db.batch([
+      ['INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?,?,?)', [hash(token), userId, expires]],
+      ['DELETE FROM sessions WHERE expires_at < ?', [Date.now()]],
+    ]);
+    res.cookie(COOKIE, token, { httpOnly: true, sameSite: 'lax', secure: secureCookies, maxAge: SESSION_DAYS * 864e5, path: '/' });
+  }
+
+  r.get('/me', (req, res) => res.json({ user: req.user }));
+
+  r.post('/signup', limiter, async (req, res) => {
+    const email = String(req.body.email || '').trim();
+    const name = String(req.body.name || '').trim().slice(0, 80);
+    const password = String(req.body.password || '');
+    if (!EMAIL_RE.test(email)) return res.status(400).json({ error: 'Please enter a valid email address.' });
+    if (password.length < 8) return res.status(400).json({ error: 'Passwords need at least 8 characters.' });
+    if (await db.get('SELECT 1 AS x FROM users WHERE email = ?', [email])) {
+      return res.status(409).json({ error: 'An account with that email already exists. Try logging in.' });
+    }
+    const passwordHash = await bcrypt.hash(password, 12);
+    const { lastInsertRowid: id } = await db.run('INSERT INTO users (email, name, password_hash) VALUES (?,?,?)', [email, name, passwordHash]);
+    await startSession(res, id);
+    res.status(201).json({ user: { id, email, name } });
+  });
+
+  r.post('/login', limiter, async (req, res) => {
+    const email = String(req.body.email || '').trim();
+    const user = await db.get('SELECT * FROM users WHERE email = ?', [email]);
+    const ok = user && await bcrypt.compare(String(req.body.password || ''), user.password_hash);
+    if (!ok) return res.status(401).json({ error: 'That email and password don\'t match.' });
+    await startSession(res, user.id);
+    res.json({ user: { id: user.id, email: user.email, name: user.name } });
+  });
+
+  r.post('/logout', async (req, res) => {
+    const token = req.cookies?.[COOKIE];
+    if (token) await db.run('DELETE FROM sessions WHERE token_hash = ?', [hash(token)]);
+    res.clearCookie(COOKIE, { path: '/' });
+    res.json({ ok: true });
+  });
+
+  // Always answers the same way, so the form can't be used to discover who has an account.
+  r.post('/forgot', limiter, async (req, res) => {
+    const email = String(req.body.email || '').trim();
+    const user = await db.get('SELECT id, email FROM users WHERE email = ?', [email]);
+    if (user) {
+      const token = crypto.randomBytes(32).toString('base64url');
+      await db.run('INSERT INTO password_resets (token_hash, user_id, expires_at) VALUES (?,?,?)',
+        [hash(token), user.id, Date.now() + 60 * 60 * 1000]);
+      const base = process.env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`;
+      const link = `${base}/#/reset/${token}`;
+      await sendMail({
+        to: user.email,
+        subject: 'Reset your Family Calendar Maker password',
+        text: `Someone asked to reset the password for this account.\n\nTo choose a new password, open this link within an hour:\n${link}\n\nIf this wasn't you, you can ignore this email.`,
+      });
+    }
+    res.json({ ok: true });
+  });
+
+  r.post('/reset', limiter, async (req, res) => {
+    const token = String(req.body.token || '');
+    const password = String(req.body.password || '');
+    if (password.length < 8) return res.status(400).json({ error: 'Passwords need at least 8 characters.' });
+    const row = await db.get('SELECT * FROM password_resets WHERE token_hash = ? AND expires_at > ?', [hash(token), Date.now()]);
+    if (!row) return res.status(400).json({ error: 'This reset link has expired. Please request a new one.' });
+    const passwordHash = await bcrypt.hash(password, 12);
+    await db.batch([
+      ['UPDATE users SET password_hash = ? WHERE id = ?', [passwordHash, row.user_id]],
+      ['DELETE FROM password_resets WHERE user_id = ?', [row.user_id]],
+      ['DELETE FROM sessions WHERE user_id = ?', [row.user_id]],
+    ]);
+    await startSession(res, row.user_id);
+    res.json({ ok: true });
+  });
+
+  r.post('/change-password', limiter, requireUser, async (req, res) => {
+    const user = await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]);
+    if (!await bcrypt.compare(String(req.body.current || ''), user.password_hash)) {
+      return res.status(400).json({ error: 'Your current password isn\'t right.' });
+    }
+    const password = String(req.body.password || '');
+    if (password.length < 8) return res.status(400).json({ error: 'Passwords need at least 8 characters.' });
+    await db.run('UPDATE users SET password_hash = ? WHERE id = ?', [await bcrypt.hash(password, 12), user.id]);
+    res.json({ ok: true });
+  });
+
+  r.delete('/account', requireUser, async (req, res) => {
+    const user = await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]);
+    if (!await bcrypt.compare(String(req.body.password || ''), user.password_hash)) {
+      return res.status(400).json({ error: 'Your password isn\'t right.' });
+    }
+    await deleteUserData(db, user.id);
+    res.clearCookie(COOKIE, { path: '/' });
+    res.json({ ok: true });
+  });
+
+  return r;
+}

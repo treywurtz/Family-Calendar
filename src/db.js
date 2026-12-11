@@ -1,0 +1,142 @@
+// Database: where every account, calendar, event, theme choice and note is kept.
+//
+// Online, this is a Turso database (set TURSO_DATABASE_URL and TURSO_AUTH_TOKEN).
+// On your own computer it falls back to a single file, data/calendar.db, so you can
+// test without a Turso account. Both use the same SQLite language, so the rest of the
+// site doesn't care which one it is talking to.
+import { createClient } from '@libsql/client';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const MIGRATIONS = [
+  // 1 — initial schema
+  [
+    `CREATE TABLE users (
+      id            INTEGER PRIMARY KEY,
+      email         TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      name          TEXT NOT NULL DEFAULT '',
+      password_hash TEXT NOT NULL,
+      created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+    )`,
+    `CREATE TABLE sessions (
+      token_hash TEXT PRIMARY KEY,
+      user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      expires_at INTEGER NOT NULL
+    )`,
+    `CREATE INDEX sessions_user ON sessions(user_id)`,
+    `CREATE TABLE password_resets (
+      token_hash TEXT PRIMARY KEY,
+      user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      expires_at INTEGER NOT NULL
+    )`,
+    // A user can keep several calendars (e.g. one per side of the family).
+    `CREATE TABLE calendars (
+      id          INTEGER PRIMARY KEY,
+      user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      title       TEXT NOT NULL,
+      year        INTEGER NOT NULL,
+      week_start  TEXT NOT NULL DEFAULT 'sunday' CHECK (week_start IN ('sunday','monday')),
+      paper       TEXT NOT NULL DEFAULT 'letter' CHECK (paper IN ('letter','a4','legal')),
+      holidays    TEXT NOT NULL DEFAULT '[]',
+      created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
+    )`,
+    `CREATE INDEX calendars_user ON calendars(user_id)`,
+    // Recurring events carry over every year; the age / anniversary number is
+    // worked out from year_started each time a year is shown.
+    `CREATE TABLE events (
+      id           INTEGER PRIMARY KEY,
+      calendar_id  INTEGER NOT NULL REFERENCES calendars(id) ON DELETE CASCADE,
+      month        INTEGER NOT NULL CHECK (month BETWEEN 1 AND 12),
+      day          INTEGER NOT NULL CHECK (day BETWEEN 1 AND 31),
+      year_started INTEGER,
+      hide_number  INTEGER NOT NULL DEFAULT 0,
+      name         TEXT NOT NULL,
+      event_type   TEXT NOT NULL DEFAULT '',
+      only_year    INTEGER,
+      created_at   TEXT NOT NULL DEFAULT (datetime('now'))
+    )`,
+    `CREATE INDEX events_cal ON events(calendar_id, month, day)`,
+    // Theme for each month: kept per calendar, so it carries year to year.
+    `CREATE TABLE month_themes (
+      calendar_id INTEGER NOT NULL REFERENCES calendars(id) ON DELETE CASCADE,
+      month       INTEGER NOT NULL CHECK (month BETWEEN 1 AND 12),
+      template_id TEXT NOT NULL,
+      PRIMARY KEY (calendar_id, month)
+    )`,
+    // Notes box at the bottom of each month: per calendar year.
+    `CREATE TABLE month_notes (
+      calendar_id INTEGER NOT NULL REFERENCES calendars(id) ON DELETE CASCADE,
+      year        INTEGER NOT NULL,
+      month       INTEGER NOT NULL CHECK (month BETWEEN 1 AND 12),
+      text        TEXT NOT NULL DEFAULT '',
+      PRIMARY KEY (calendar_id, year, month)
+    )`,
+  ],
+];
+
+// Rows come back as plain objects; ids as ordinary numbers.
+const plain = rs => rs.rows.map(r => Object.fromEntries(rs.columns.map((c, i) => [c, r[i]])));
+const stmt = (sql, args = []) => ({ sql, args });
+
+function wrap(exec) {
+  return {
+    async all(sql, args) { return plain(await exec(stmt(sql, args))); },
+    async get(sql, args) { return (await this.all(sql, args))[0]; },
+    async run(sql, args) {
+      const rs = await exec(stmt(sql, args));
+      return { changes: rs.rowsAffected, lastInsertRowid: rs.lastInsertRowid === undefined ? undefined : Number(rs.lastInsertRowid) };
+    },
+  };
+}
+
+/**
+ * Opens the database and brings its tables up to date.
+ * @param {{url?: string, authToken?: string}} [opts]
+ */
+export async function openDb(opts = {}) {
+  let url = opts.url || process.env.TURSO_DATABASE_URL;
+  const authToken = opts.authToken || process.env.TURSO_AUTH_TOKEN;
+  if (!url) {
+    const dir = process.env.DATA_DIR || path.resolve('data');
+    fs.mkdirSync(dir, { recursive: true });
+    url = `file:${path.join(dir, 'calendar.db')}`;
+  }
+  const client = createClient({ url, authToken });
+  if (url.startsWith('file:')) await client.execute('PRAGMA journal_mode = WAL');
+  await client.execute('PRAGMA foreign_keys = ON');
+
+  const db = {
+    ...wrap(s => client.execute(s)),
+    /** Several writes that must all happen together, sent in one trip. */
+    async batch(statements) {
+      return client.batch(statements.map(([sql, args]) => stmt(sql, args)), 'write');
+    },
+    /** Reads and writes that must all happen together (or not at all). */
+    async tx(fn) {
+      const t = await client.transaction('write');
+      try {
+        const result = await fn(wrap(s => t.execute(s)));
+        await t.commit();
+        return result;
+      } catch (err) {
+        await t.rollback().catch(() => {});
+        throw err;
+      } finally {
+        t.close();
+      }
+    },
+    close: () => client.close(),
+    url: url.replace(/\?.*$/, ''),
+  };
+  await migrate(db);
+  return db;
+}
+
+async function migrate(db) {
+  await db.run('CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT (datetime(\'now\')))');
+  const row = await db.get('SELECT COALESCE(MAX(version), 0) AS v FROM schema_migrations');
+  for (let v = row.v; v < MIGRATIONS.length; v++) {
+    await db.batch([...MIGRATIONS[v].map(sql => [sql]), ['INSERT INTO schema_migrations (version) VALUES (?)', [v + 1]]]);
+  }
+}

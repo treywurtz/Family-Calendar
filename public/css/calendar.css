@@ -1,0 +1,95 @@
+/* The printable month page. Sized in real inches so the screen preview and the
+   printed / PDF page are identical. --content-w / --content-h are set from the paper size. */
+
+.cal-page {
+  width: var(--content-w, 10.3in);
+  height: var(--content-h, 7.8in);
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  background: #fff;
+  color: var(--ink);
+  font-family: 'Nunito', 'Segoe UI', Arial, sans-serif;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+  overflow: hidden;
+}
+.cal-page * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+
+/* ---- header */
+.cal-head {
+  position: relative;
+  flex: none;
+  height: 1.32in;
+  display: flex;
+  align-items: center;
+  border-radius: 0.08in;
+  overflow: hidden;
+}
+.cal-bg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.cal-bg.scatter { opacity: 0.2; }
+.cal-side {
+  position: relative; z-index: 1;
+  flex: 1 1 0; min-width: 0; height: 100%;
+  display: flex; align-items: flex-end; justify-content: center; gap: 0.06in;
+  padding: 0.1in 0.1in 0.08in;
+}
+.cal-art { display: block; width: calc(0.92in * var(--s)); height: calc(0.92in * var(--s)); margin-bottom: var(--lift); flex: none; }
+.cal-art-svg { width: 100%; height: 100%; display: block; overflow: visible; }
+.cal-title {
+  position: relative; z-index: 1;
+  flex: none; margin: 0; padding: 0 0.15in;
+  font-family: var(--title-font); font-weight: normal;
+  font-size: 0.52in; line-height: 1.1; color: var(--ink);
+  white-space: nowrap; text-align: center;
+}
+.layout-garland .cal-head { align-items: flex-end; }
+.layout-garland .cal-title { padding-bottom: 0.06in; }
+.layout-garland .cal-side, .layout-border .cal-side { height: 100%; }
+.layout-border .cal-head { align-items: flex-start; }
+.layout-border .cal-title { padding-top: 0.12in; }
+.layout-border .cal-side { padding-bottom: 0.55in; }
+
+/* ---- grid */
+.cal-grid {
+  flex: 1 1 auto; min-height: 0;
+  margin-top: 0.08in;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-rows: 0.27in repeat(6, minmax(0, 1fr));
+  border-top: 1.5px solid var(--line);
+  border-left: 1.5px solid var(--line);
+}
+.cal-dow, .cal-day, .cal-notes { border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); min-width: 0; min-height: 0; }
+.cal-grid > :nth-child(7n) { border-right-width: 1.5px; }
+.cal-grid > :nth-last-child(-n+3) { border-bottom-width: 1.5px; }
+.cal-notes { border-right-width: 1.5px; }
+.cal-dow {
+  background: var(--accent); color: var(--accent-text);
+  font-size: 11px; font-weight: 700; letter-spacing: 0.02em;
+  display: flex; align-items: center; padding: 0 0.07in;
+}
+.cal-day { display: flex; flex-direction: column; padding: 0.03in 0.05in 0.04in; overflow: hidden; }
+.band { background: var(--band); }
+.cal-num { font-size: 11.5px; font-weight: 700; line-height: 1.1; flex: none; }
+.cal-day.other .cal-num { color: #a3a3ad; font-weight: 600; }
+.cal-day.other .cal-items { opacity: 0.55; }
+.cal-items {
+  flex: 1 1 auto; min-height: 0;
+  display: flex; flex-direction: column; justify-content: center; gap: 0.03in;
+  text-align: center; font-size: 11px; line-height: 1.18; overflow-wrap: anywhere;
+}
+.cal-item.holiday { color: var(--holiday); font-weight: 700; }
+.cal-notes { grid-column: span 5; padding: 0.04in 0.08in; display: flex; flex-direction: column; overflow: hidden; }
+.cal-notes-label { font-size: 11.5px; font-weight: 700; flex: none; }
+.cal-notes-text { flex: 1; font-size: 11px; line-height: 1.25; white-space: pre-wrap; overflow-wrap: anywhere; padding-top: 0.02in; }
+
+/* ---- print: only the pages in #print-root are printed */
+#print-root { position: absolute; left: -100000px; top: 0; }
+@media print {
+  html, body { background: #fff !important; margin: 0 !important; padding: 0 !important; }
+  body > *:not(#print-root) { display: none !important; }
+  #print-root { position: static; left: auto; }
+  #print-root .cal-page { break-after: page; page-break-after: always; }
+  #print-root .cal-page:last-child { break-after: auto; page-break-after: auto; }
+}

@@ -1,0 +1,246 @@
+// Calendar API: calendars, events, monthly themes, notes, import/export.
+// Every query is scoped to the logged-in user.
+import express from 'express';
+import multer from 'multer';
+import { requireUser } from './auth.js';
+import { DEFAULT_HOLIDAYS, isHolidayId, isWedding } from '../public/js/lib/calendar-core.js';
+import { TEMPLATE_IDS, defaultTemplateFor } from '../public/js/lib/themes.js';
+import { parseCalendarWorkbook, parseEventsCsv, eventsToCsv, validDay } from './import.js';
+
+// Only used for importing a spreadsheet or CSV; nothing uploaded is stored.
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 } });
+
+class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
+const bad = msg => new HttpError(400, msg);
+
+const intOrNull = v => (v === null || v === undefined || v === '' ? null : Number.parseInt(v, 10));
+const yearOk = y => Number.isInteger(y) && y >= 1900 && y <= 2200;
+
+function cleanEvent(body, existing = {}) {
+  const e = { ...existing, ...body };
+  const out = {
+    month: Number.parseInt(e.month, 10),
+    day: Number.parseInt(e.day, 10),
+    year_started: intOrNull(e.year_started),
+    hide_number: e.hide_number ? 1 : 0,
+    name: String(e.name || '').trim().slice(0, 120),
+    event_type: String(e.event_type || '').trim().slice(0, 80),
+    only_year: intOrNull(e.only_year),
+  };
+  if (isWedding(out)) {
+    out.event_type = 'Wedding';
+    out.only_year = null;
+    if (out.year_started === null) throw bad('Please enter the year of the wedding, so it can turn into an anniversary after that.');
+  }
+  if (!(out.month >= 1 && out.month <= 12)) throw bad('Please choose a month.');
+  if (!validDay(out.month, out.day)) throw bad('That day doesn\'t exist in that month.');
+  if (!out.name) throw bad('Please enter a name.');
+  if (out.year_started !== null && !yearOk(out.year_started)) throw bad('Year started should be a 4-digit year.');
+  if (out.only_year !== null && !yearOk(out.only_year)) throw bad('The one-time year should be a 4-digit year.');
+  return out;
+}
+
+export function calendarRouter(db) {
+  const r = express.Router();
+  r.use(requireUser);
+
+  const own = async req => {
+    const cal = await db.get('SELECT * FROM calendars WHERE id = ? AND user_id = ?', [req.params.id, req.user.id]);
+    if (!cal) throw new HttpError(404, 'Calendar not found.');
+    return cal;
+  };
+  const touch = id => db.run("UPDATE calendars SET updated_at = datetime('now') WHERE id = ?", [id]);
+  const shape = cal => ({ ...cal, holidays: JSON.parse(cal.holidays) });
+
+  const INSERT_EVENT = `INSERT INTO events (calendar_id, month, day, year_started, hide_number, name, event_type, only_year)
+    VALUES (?,?,?,?,?,?,?,?)`;
+  const eventArgs = (calId, e) => [calId, e.month, e.day, e.year_started, e.hide_number, e.name, e.event_type, e.only_year];
+  const SET_THEME = `INSERT INTO month_themes (calendar_id, month, template_id) VALUES (?,?,?)
+    ON CONFLICT(calendar_id, month) DO UPDATE SET template_id = excluded.template_id`;
+
+  /** Creates a calendar with a theme for every month; `t` is an open transaction. */
+  async function createCalendar(t, userId, { title, year, week_start, holidays, paper = 'letter' }) {
+    const { lastInsertRowid: id } = await t.run(
+      'INSERT INTO calendars (user_id, title, year, week_start, holidays, paper) VALUES (?,?,?,?,?,?)',
+      [userId, title, year, week_start, JSON.stringify(holidays), paper]);
+    for (let m = 1; m <= 12; m++) await t.run(SET_THEME, [id, m, defaultTemplateFor(m)]);
+    return id;
+  }
+
+  // ---- calendars
+  r.get('/', async (req, res) => {
+    const rows = await db.all(`SELECT c.*, (SELECT COUNT(*) FROM events e WHERE e.calendar_id = c.id) AS event_count
+      FROM calendars c WHERE user_id = ? ORDER BY updated_at DESC`, [req.user.id]);
+    res.json({ calendars: rows.map(shape) });
+  });
+
+  r.post('/', async (req, res) => {
+    const title = String(req.body.title || '').trim().slice(0, 100) || 'Family Calendar';
+    const year = Number.parseInt(req.body.year, 10) || new Date().getFullYear() + 1;
+    if (!yearOk(year)) throw bad('Please choose a year between 1900 and 2200.');
+    const week_start = req.body.week_start === 'monday' ? 'monday' : 'sunday';
+    const id = await db.tx(t => createCalendar(t, req.user.id, { title, year, week_start, holidays: DEFAULT_HOLIDAYS }));
+    res.status(201).json({ id });
+  });
+
+  r.get('/:id', async (req, res) => {
+    const cal = await own(req);
+    const year = Number.parseInt(req.query.year, 10) || cal.year;
+    const [events, themes, notes] = await Promise.all([
+      db.all('SELECT * FROM events WHERE calendar_id = ? ORDER BY month, day, id', [cal.id]),
+      db.all('SELECT * FROM month_themes WHERE calendar_id = ? ORDER BY month', [cal.id]),
+      db.all('SELECT month, text FROM month_notes WHERE calendar_id = ? AND year = ?', [cal.id, year]),
+    ]);
+    res.json({ calendar: shape(cal), year, events, themes, notes });
+  });
+
+  r.patch('/:id', async (req, res) => {
+    const cal = await own(req);
+    const b = req.body;
+    const next = {
+      title: b.title !== undefined ? String(b.title).trim().slice(0, 100) || cal.title : cal.title,
+      year: b.year !== undefined ? Number.parseInt(b.year, 10) : cal.year,
+      week_start: b.week_start !== undefined ? (b.week_start === 'monday' ? 'monday' : 'sunday') : cal.week_start,
+      paper: b.paper !== undefined ? (['letter', 'a4', 'legal'].includes(b.paper) ? b.paper : 'letter') : cal.paper,
+      holidays: b.holidays !== undefined ? JSON.stringify([...new Set(b.holidays)].filter(isHolidayId)) : cal.holidays,
+    };
+    if (!yearOk(next.year)) throw bad('Please choose a year between 1900 and 2200.');
+    await db.run(`UPDATE calendars SET title = ?, year = ?, week_start = ?, paper = ?, holidays = ?,
+      updated_at = datetime('now') WHERE id = ?`, [next.title, next.year, next.week_start, next.paper, next.holidays, cal.id]);
+    res.json({ calendar: shape(await db.get('SELECT * FROM calendars WHERE id = ?', [cal.id])) });
+  });
+
+  r.delete('/:id', async (req, res) => {
+    const cal = await own(req);
+    await db.batch([
+      ['DELETE FROM month_notes WHERE calendar_id = ?', [cal.id]],
+      ['DELETE FROM month_themes WHERE calendar_id = ?', [cal.id]],
+      ['DELETE FROM events WHERE calendar_id = ?', [cal.id]],
+      ['DELETE FROM calendars WHERE id = ?', [cal.id]],
+    ]);
+    res.json({ ok: true });
+  });
+
+  r.post('/:id/copy', async (req, res) => {
+    const cal = await own(req);
+    const id = await db.tx(async t => {
+      const newId = await createCalendar(t, req.user.id, { title: `${cal.title} (copy)`, year: cal.year,
+        week_start: cal.week_start, holidays: JSON.parse(cal.holidays), paper: cal.paper });
+      await t.run(`INSERT INTO events (calendar_id, month, day, year_started, hide_number, name, event_type, only_year)
+        SELECT ?, month, day, year_started, hide_number, name, event_type, only_year FROM events WHERE calendar_id = ?`, [newId, cal.id]);
+      await t.run(`UPDATE month_themes SET template_id = (SELECT o.template_id FROM month_themes o
+        WHERE o.calendar_id = ? AND o.month = month_themes.month) WHERE calendar_id = ?`, [cal.id, newId]);
+      await t.run(`INSERT INTO month_notes (calendar_id, year, month, text)
+        SELECT ?, year, month, text FROM month_notes WHERE calendar_id = ?`, [newId, cal.id]);
+      return newId;
+    });
+    res.status(201).json({ id });
+  });
+
+  // ---- events
+  r.post('/:id/events', async (req, res) => {
+    const cal = await own(req);
+    const ev = cleanEvent(req.body);
+    const { lastInsertRowid } = await db.run(INSERT_EVENT, eventArgs(cal.id, ev));
+    await touch(cal.id);
+    res.status(201).json({ event: await db.get('SELECT * FROM events WHERE id = ?', [lastInsertRowid]) });
+  });
+
+  r.patch('/:id/events/:eventId', async (req, res) => {
+    const cal = await own(req);
+    const existing = await db.get('SELECT * FROM events WHERE id = ? AND calendar_id = ?', [req.params.eventId, cal.id]);
+    if (!existing) throw new HttpError(404, 'Event not found.');
+    const ev = cleanEvent(req.body, existing);
+    await db.run(`UPDATE events SET month = ?, day = ?, year_started = ?, hide_number = ?, name = ?, event_type = ?,
+      only_year = ? WHERE id = ?`, [ev.month, ev.day, ev.year_started, ev.hide_number, ev.name, ev.event_type, ev.only_year, existing.id]);
+    await touch(cal.id);
+    res.json({ event: await db.get('SELECT * FROM events WHERE id = ?', [existing.id]) });
+  });
+
+  r.delete('/:id/events/:eventId', async (req, res) => {
+    const cal = await own(req);
+    await db.run('DELETE FROM events WHERE id = ? AND calendar_id = ?', [req.params.eventId, cal.id]);
+    await touch(cal.id);
+    res.json({ ok: true });
+  });
+
+  // ---- themes & notes
+  r.put('/:id/themes/:month', async (req, res) => {
+    const cal = await own(req);
+    const month = Number.parseInt(req.params.month, 10);
+    if (!(month >= 1 && month <= 12)) throw bad('Unknown month.');
+    if (!TEMPLATE_IDS.has(req.body.template_id)) throw bad('Unknown theme.');
+    await db.run(SET_THEME, [cal.id, month, req.body.template_id]);
+    await touch(cal.id);
+    res.json({ theme: await db.get('SELECT * FROM month_themes WHERE calendar_id = ? AND month = ?', [cal.id, month]) });
+  });
+
+  r.put('/:id/themes', async (req, res) => { // one theme for the whole year
+    const cal = await own(req);
+    if (!TEMPLATE_IDS.has(req.body.template_id)) throw bad('Unknown theme.');
+    await db.batch(Array.from({ length: 12 }, (_, i) => [SET_THEME, [cal.id, i + 1, req.body.template_id]]));
+    await touch(cal.id);
+    res.json({ themes: await db.all('SELECT * FROM month_themes WHERE calendar_id = ? ORDER BY month', [cal.id]) });
+  });
+
+  r.put('/:id/notes/:year/:month', async (req, res) => {
+    const cal = await own(req);
+    const year = Number.parseInt(req.params.year, 10), month = Number.parseInt(req.params.month, 10);
+    if (!yearOk(year) || !(month >= 1 && month <= 12)) throw bad('Unknown month.');
+    const text = String(req.body.text || '').slice(0, 2000);
+    await db.run(`INSERT INTO month_notes (calendar_id, year, month, text) VALUES (?,?,?,?)
+      ON CONFLICT(calendar_id, year, month) DO UPDATE SET text = excluded.text`, [cal.id, year, month, text]);
+    res.json({ ok: true });
+  });
+
+  // ---- import / export
+  r.post('/:id/import', upload.single('file'), async (req, res) => {
+    const cal = await own(req);
+    if (!req.file) throw bad('Please choose a file.');
+    const name = req.file.originalname.toLowerCase();
+    let parsed;
+    try {
+      if (name.endsWith('.xlsx') || name.endsWith('.xlsm')) parsed = await parseCalendarWorkbook(req.file.buffer);
+      else if (name.endsWith('.csv')) parsed = { events: parseEventsCsv(req.file.buffer.toString('utf8')), holidays: [] };
+      else throw new Error('Please upload the calendar spreadsheet (.xlsx) or a .csv file.');
+    } catch (err) {
+      // Our own messages are friendly; anything else means the file wasn't in the expected shape.
+      const friendly = /Inputs|Please upload|CSV needs/.test(err.message || '');
+      throw bad(friendly ? err.message : 'That file couldn\'t be read. Please upload the calendar spreadsheet (.xlsx) saved from Excel, or a .csv file.');
+    }
+    const existing = await db.all('SELECT month, day, name, event_type FROM events WHERE calendar_id = ?', [cal.id]);
+    const key = e => `${e.month}|${e.day}|${e.name.toLowerCase()}|${(e.event_type || '').toLowerCase()}`;
+    const seen = new Set(existing.map(key));
+    let added = 0, skipped = 0, invalid = 0;
+    const writes = [];
+    for (const raw of parsed.events) {
+      let ev;
+      try { ev = cleanEvent(raw); } catch { invalid++; continue; }
+      if (seen.has(key(ev))) { skipped++; continue; }
+      seen.add(key(ev));
+      writes.push([INSERT_EVENT, eventArgs(cal.id, ev)]);
+      added++;
+    }
+    const holidays = [...new Set([...JSON.parse(cal.holidays), ...parsed.holidays])];
+    writes.push(["UPDATE calendars SET holidays = ?, updated_at = datetime('now') WHERE id = ?", [JSON.stringify(holidays), cal.id]]);
+    if (req.body.use_settings === 'true') {
+      if (parsed.year && yearOk(parsed.year)) writes.push(['UPDATE calendars SET year = ? WHERE id = ?', [parsed.year, cal.id]]);
+      if (parsed.weekStart) writes.push(['UPDATE calendars SET week_start = ? WHERE id = ?', [parsed.weekStart, cal.id]]);
+    }
+    await db.batch(writes); // all saved together in one trip, or none at all
+    res.json({ added, skipped, invalid, holidays: parsed.holidays.length });
+  });
+
+  r.get('/:id/export.csv', async (req, res) => {
+    const cal = await own(req);
+    const events = await db.all('SELECT * FROM events WHERE calendar_id = ? ORDER BY month, day, id', [cal.id]);
+    const filename = `${cal.title.replace(/[^\w -]+/g, '').trim() || 'calendar'} events.csv`;
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send('﻿' + eventsToCsv(events));
+  });
+
+  return r;
+}
+
+export { HttpError };

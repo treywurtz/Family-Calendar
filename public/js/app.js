@@ -1,0 +1,804 @@
+// Family Calendar Maker — browser app (no build step; plain ES modules).
+import { api } from './api.js';
+import { MONTH_NAMES, HOLIDAYS, DEFAULT_HOLIDAYS, eventLabel, daysInMonth, isWedding } from './lib/calendar-core.js';
+import { TEMPLATES, templatesForMonth, templateById } from './lib/themes.js';
+import { renderMonthPage, fitCellText, PAPER, PAGE_MARGIN, esc } from './lib/render.js';
+
+const app = document.getElementById('app');
+const nav = document.getElementById('nav');
+const $ = (sel, root = app) => root.querySelector(sel);
+const $$ = (sel, root = app) => [...root.querySelectorAll(sel)];
+
+let user = null;
+let cal = null; // the open calendar: { calendar, year, events, themes: {month: theme}, notes: {month: text} }
+
+// ------------------------------------------------------------------ helpers
+let toastTimer;
+function toast(msg, isError = false) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.className = `show${isError ? ' err' : ''}`;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.className = ''; }, isError ? 5000 : 2500);
+}
+const fail = err => toast(err.message || String(err), true);
+
+function dialog(html, onReady) {
+  return new Promise(resolve => {
+    const d = document.createElement('dialog');
+    d.innerHTML = html;
+    document.body.appendChild(d);
+    const done = val => { d.close(); d.remove(); resolve(val); };
+    d.addEventListener('cancel', e => { e.preventDefault(); done(null); });
+    d.addEventListener('click', e => {
+      const b = e.target.closest('[data-close]');
+      if (b) { e.preventDefault(); done(b.dataset.close === 'ok' ? true : null); }
+    });
+    d.showModal();
+    onReady?.(d, done);
+  });
+}
+function confirmBox(text, okLabel = 'OK', danger = false) {
+  return dialog(`<p>${text}</p><div class="buttons"><button data-close="cancel">Cancel</button>
+    <button data-close="ok" class="${danger ? 'danger solid' : 'primary'}">${esc(okLabel)}</button></div>`);
+}
+
+function debounce(fn, ms) {
+  let t;
+  return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
+}
+
+const go = hash => { if (location.hash === hash) render(); else location.hash = hash; };
+
+function paperVars(paperKey) {
+  const p = PAPER[paperKey] || PAPER.letter;
+  return { p, w: p.w - 2 * PAGE_MARGIN, h: p.h - 2 * PAGE_MARGIN };
+}
+
+/** A month page on a sheet of "paper", scaled to fit `width` pixels. */
+function paperHtml(month, { width, data = cal, paper = data.calendar.paper } = {}) {
+  const { p, w, h } = paperVars(paper);
+  const zoom = width / (p.w * 96);
+  const page = renderMonthPage({
+    year: data.year, month, calendar: data.calendar, events: data.events,
+    theme: data.themes[month], notes: data.notes[month] || '',
+  });
+  return `<div class="paper" data-month="${month}" style="--margin:${PAGE_MARGIN}in;--content-w:${w}in;--content-h:${h}in;zoom:${zoom}">${page}</div>`;
+}
+
+async function settle(root) {
+  await document.fonts.ready;
+  await Promise.all([...root.querySelectorAll('img')].map(img => img.complete ? null
+    : new Promise(r => { img.onload = img.onerror = r; })));
+  fitCellText(root);
+}
+
+// ------------------------------------------------------------------ printing
+
+async function printMonths(months, data = cal) {
+  if (!months.length) return toast('Pick at least one month to print.', true);
+  const root = document.getElementById('print-root');
+  const { p, w, h } = paperVars(data.calendar.paper);
+  document.getElementById('page-size').textContent = `@page { size: ${p.css}; margin: ${PAGE_MARGIN}in; }`;
+  root.style.setProperty('--content-w', `${w}in`);
+  root.style.setProperty('--content-h', `${h}in`);
+  root.innerHTML = months.map(m => renderMonthPage({
+    year: data.year, month: m, calendar: data.calendar, events: data.events,
+    theme: data.themes[m], notes: data.notes[m] || '',
+  })).join('');
+  await settle(root);
+  const prevTitle = document.title;
+  document.title = `${data.calendar.title} ${data.year}`; // becomes the suggested PDF file name
+  window.print();
+  document.title = prevTitle;
+}
+
+// ------------------------------------------------------------------ router
+
+const routes = [
+  [/^\/?$/, () => (user ? go('#/calendars') : viewLanding())],
+  [/^\/login$/, () => viewAuth('login')],
+  [/^\/signup$/, () => viewAuth('signup')],
+  [/^\/forgot$/, () => viewForgot()],
+  [/^\/reset\/([\w-]+)$/, m => viewReset(m[1])],
+  [/^\/calendars$/, () => needUser(viewCalendars)],
+  [/^\/account$/, () => needUser(viewAccount)],
+  [/^\/c\/(\d+)(?:\/(\w+))?(?:\/(\d+))?$/, m => needUser(() => viewEditor(Number(m[1]), m[2] || 'events', Number(m[3]) || null))],
+];
+
+function needUser(fn) {
+  if (!user) return go('#/login');
+  return fn();
+}
+
+function renderNav() {
+  nav.innerHTML = user
+    ? `<a href="#/calendars">Calendars</a><a href="#/account">Account</a>`
+    : `<a href="#/login">Log in</a><a href="#/signup" class="btn btn-primary">Sign up free</a>`;
+}
+
+async function render() {
+  renderNav();
+  const path = location.hash.replace(/^#/, '') || '/';
+  for (const [re, fn] of routes) {
+    const m = path.match(re);
+    if (m) {
+      try { await fn(m); } catch (err) {
+        if (err.status === 401) { user = null; return go('#/login'); }
+        app.innerHTML = `<div class="card empty"><h2>Something went wrong</h2><p>${esc(err.message)}</p><a href="#/calendars" class="btn">Back to my calendars</a></div>`;
+      }
+      return;
+    }
+  }
+  app.innerHTML = '<div class="card empty"><h2>Page not found</h2><a href="#/" class="btn">Go home</a></div>';
+}
+
+// ------------------------------------------------------------------ landing & auth
+
+function demoData() {
+  const events = [
+    [5, 3, 2005, "Maya's", 'Birthday'], [5, 4, 1950, "Grandma's", 'Birthday'], [5, 10, 1998, "Leo's", 'Birthday'],
+    [5, 18, 1996, "Nora's", 'Birthday'], [5, 24, 1995, "Mom and Dad's", 'Anniversary'], [4, 29, 2001, "Sam's", 'Birthday'],
+    [5, 1, 2019, "Max's", 'Birthday'], [5, 19, 1970, "Aunt Jo's", 'Birthday'],
+  ].map(([month, day, year_started, name, event_type]) => ({ month, day, year_started, name, event_type }));
+  const year = new Date().getFullYear() + 1;
+  return {
+    calendar: { week_start: 'sunday', holidays: DEFAULT_HOLIDAYS, paper: 'letter' },
+    year, events, themes: { 5: { template_id: 'flower-garden' } }, notes: { 5: 'Plant the garden after Mother\'s Day!' },
+  };
+}
+
+function viewLanding() {
+  app.innerHTML = `
+  <section class="hero">
+    <div>
+      <h1>Your family's calendar, ready to print every year</h1>
+      <p class="lead">Enter everyone's birthdays and anniversaries once. Each new year, the calendar fills itself in, works out how old everyone is turning, and is ready to print for the whole family.</p>
+      <ul>
+        <li><strong>Ages and anniversaries count up automatically:</strong> "Grandma's 77th Birthday"</li>
+        <li><strong>Holidays land on the right day</strong>, including Mother's Day, Easter and Thanksgiving</li>
+        <li><strong>A different look for every month</strong>, from snowflakes to pumpkins</li>
+        <li><strong>Print it or save it as a PDF</strong>, one month or the whole year</li>
+        <li><strong>Already using the Excel calendar?</strong> Upload it and everything comes across.</li>
+      </ul>
+      <p><a href="#/signup" class="btn btn-primary big">Make your calendar, it's free</a>
+         <a href="#/login" class="btn big" style="margin-left:.4rem">Log in</a></p>
+    </div>
+    <div class="hero-art" id="demo"></div>
+  </section>`;
+  const demo = $('#demo');
+  demo.innerHTML = paperHtml(5, { width: demo.clientWidth, data: demoData() });
+  settle(demo);
+}
+
+function viewAuth(mode) {
+  const signup = mode === 'signup';
+  app.innerHTML = `
+  <div class="auth card">
+    <h1>${signup ? 'Create your account' : 'Welcome back'}</h1>
+    <form id="f" novalidate>
+      ${signup ? `<div class="field"><label for="name">Your name</label><input id="name" name="name" autocomplete="name"></div>` : ''}
+      <div class="field"><label for="email">Email</label><input id="email" name="email" type="email" autocomplete="email" required></div>
+      <div class="field"><label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="${signup ? 'new-password' : 'current-password'}" required minlength="8">
+        ${signup ? '<div class="hint">At least 8 characters.</div>' : ''}</div>
+      <div class="error" id="err"></div>
+      <button class="primary big" style="width:100%">${signup ? 'Create account' : 'Log in'}</button>
+    </form>
+    <p class="auth-switch small">${signup
+      ? 'Already have an account? <a href="#/login">Log in</a>'
+      : 'New here? <a href="#/signup">Create an account</a> · <a href="#/forgot">Forgot password?</a>'}</p>
+  </div>`;
+  $('#f').addEventListener('submit', async e => {
+    e.preventDefault();
+    const body = Object.fromEntries(new FormData(e.target));
+    try {
+      ({ user } = await api.post(`/api/auth/${mode}`, body));
+      go('#/calendars');
+    } catch (err) { $('#err').textContent = err.message; }
+  });
+  $('#email').focus();
+}
+
+function viewForgot() {
+  app.innerHTML = `<div class="auth card"><h1>Reset your password</h1>
+    <p class="muted">Enter your email and we'll send you a link to choose a new password.</p>
+    <form id="f"><div class="field"><label for="email">Email</label><input id="email" name="email" type="email" required></div>
+    <div class="error" id="err"></div><button class="primary" style="width:100%">Send reset link</button></form>
+    <p class="auth-switch small"><a href="#/login">Back to log in</a></p></div>`;
+  $('#f').addEventListener('submit', async e => {
+    e.preventDefault();
+    try {
+      await api.post('/api/auth/forgot', { email: $('#email').value });
+      $('#f').innerHTML = '<p>If that email has an account, a reset link is on its way. It works for one hour.</p>';
+    } catch (err) { $('#err').textContent = err.message; }
+  });
+}
+
+function viewReset(token) {
+  app.innerHTML = `<div class="auth card"><h1>Choose a new password</h1>
+    <form id="f"><div class="field"><label for="password">New password</label><input id="password" type="password" autocomplete="new-password" minlength="8" required>
+    <div class="hint">At least 8 characters.</div></div><div class="error" id="err"></div>
+    <button class="primary" style="width:100%">Save password</button></form></div>`;
+  $('#f').addEventListener('submit', async e => {
+    e.preventDefault();
+    try {
+      await api.post('/api/auth/reset', { token, password: $('#password').value });
+      ({ user } = await api.get('/api/auth/me'));
+      toast('Password updated.');
+      go('#/calendars');
+    } catch (err) { $('#err').textContent = err.message; }
+  });
+}
+
+// ------------------------------------------------------------------ calendar list
+
+async function viewCalendars() {
+  const { calendars } = await api.get('/api/calendars');
+  app.innerHTML = `
+  <div class="page-head"><h1>My calendars</h1><button class="primary" id="new">+ New calendar</button></div>
+  ${calendars.length ? `<div class="cal-cards">${calendars.map(c => `
+    <div class="card cal-card">
+      <h3>${esc(c.title)}</h3>
+      <div class="muted small">${c.year} · ${c.event_count} event${c.event_count === 1 ? '' : 's'} · weeks start ${c.week_start === 'monday' ? 'Monday' : 'Sunday'}</div>
+      <div class="actions">
+        <a class="btn btn-primary" href="#/c/${c.id}/events">Open</a>
+        <a class="btn" href="#/c/${c.id}/print">Print</a>
+        <button data-copy="${c.id}">Duplicate</button>
+      </div>
+    </div>`).join('')}</div>`
+    : `<div class="card empty"><h2>Let's make your first calendar</h2>
+       <p class="muted">You'll add birthdays, anniversaries and other dates once, and they'll be there every year.</p>
+       <button class="primary big" id="new2">Create a calendar</button></div>`}`;
+  $('#new').onclick = newCalendarDialog;
+  $('#new2')?.addEventListener('click', newCalendarDialog);
+  $$('[data-copy]').forEach(b => b.onclick = async () => {
+    try { const { id } = await api.post(`/api/calendars/${b.dataset.copy}/copy`); toast('Calendar copied.'); go(`#/c/${id}/settings`); }
+    catch (err) { fail(err); }
+  });
+}
+
+function newCalendarDialog() {
+  const nextYear = new Date().getMonth() >= 9 ? new Date().getFullYear() + 1 : new Date().getFullYear();
+  dialog(`<h2>New calendar</h2>
+    <form id="nf">
+      <div class="field"><label for="nt">Calendar name</label><input id="nt" value="${esc(user.name ? `${user.name}'s Family Calendar` : 'Family Calendar')}" required></div>
+      <div class="row">
+        <div class="field"><label for="ny">Year</label><input id="ny" type="number" min="1900" max="2200" value="${nextYear}"></div>
+        <div class="field"><label for="nw">Weeks start on</label><select id="nw"><option value="sunday">Sunday</option><option value="monday">Monday</option></select></div>
+      </div>
+      <div class="field" style="margin-top:1rem"><label for="nfile">Already have the Excel calendar? (optional)</label>
+        <input id="nfile" type="file" accept=".xlsx,.xlsm,.csv"><div class="hint">Upload it and all your events come across. You can also do this later.</div></div>
+      <div class="error" id="nerr"></div>
+      <div class="buttons"><button type="button" data-close="cancel">Cancel</button><button class="primary">Create calendar</button></div>
+    </form>`, (d, done) => {
+    d.querySelector('#nf').addEventListener('submit', async e => {
+      e.preventDefault();
+      const btn = e.submitter; btn.disabled = true;
+      try {
+        const { id } = await api.post('/api/calendars', {
+          title: d.querySelector('#nt').value, year: d.querySelector('#ny').value, week_start: d.querySelector('#nw').value,
+        });
+        const file = d.querySelector('#nfile').files[0];
+        if (file) {
+          const fd = new FormData(); fd.append('file', file); fd.append('use_settings', 'true');
+          const r = await api.upload(`/api/calendars/${id}/import`, fd);
+          toast(`Imported ${r.added} events${r.holidays ? ` and ${r.holidays} holidays` : ''}.`);
+        }
+        done(true);
+        go(`#/c/${id}/events`);
+      } catch (err) { d.querySelector('#nerr').textContent = err.message; btn.disabled = false; }
+    });
+  });
+}
+
+// ------------------------------------------------------------------ editor shell
+
+async function loadCalendar(id, year) {
+  const data = await api.get(`/api/calendars/${id}${year ? `?year=${year}` : ''}`);
+  const themes = {};
+  for (const t of data.themes) themes[t.month] = t;
+  const notes = {};
+  for (const n of data.notes) notes[n.month] = n.text;
+  cal = { calendar: data.calendar, year: data.year, events: data.events, themes, notes };
+}
+
+const TABS = [['events', 'Events'], ['holidays', 'Holidays'], ['themes', 'Months & themes'], ['print', 'Print / PDF'], ['settings', 'Settings']];
+
+async function viewEditor(id, tab, month) {
+  if (!cal || cal.calendar.id !== id) await loadCalendar(id);
+  if (!TABS.some(([k]) => k === tab)) tab = 'events';
+  app.innerHTML = `
+  <div class="editor-head">
+    <div><a href="#/calendars" class="small">‹ My calendars</a><h1>${esc(cal.calendar.title)}</h1></div>
+    <div class="year-picker" title="Ages, anniversaries and holidays update for the year you choose">
+      <button id="yprev" aria-label="Previous year">‹</button><strong id="ylabel">${cal.year}</strong><button id="ynext" aria-label="Next year">›</button>
+    </div>
+  </div>
+  <nav class="tabs">${TABS.map(([k, label]) => `<a href="#/c/${id}/${k}" class="${k === tab ? 'active' : ''}">${label}</a>`).join('')}</nav>
+  <div id="tab"></div>`;
+  const changeYear = async delta => {
+    try {
+      const year = cal.year + delta;
+      await api.patch(`/api/calendars/${id}`, { year });
+      await loadCalendar(id, year);
+      render();
+    } catch (err) { fail(err); }
+  };
+  $('#yprev').onclick = () => changeYear(-1);
+  $('#ynext').onclick = () => changeYear(1);
+  const views = { events: tabEvents, holidays: tabHolidays, themes: tabThemes, print: tabPrint, settings: tabSettings };
+  await views[tab]($('#tab'), month);
+}
+
+// ------------------------------------------------------------------ events tab
+
+const EVENT_TYPES = ['Birthday', 'Wedding', 'Anniversary', 'Graduation', 'Retirement', 'Memorial', 'Adoption Day', 'Gotcha Day'];
+const CUSTOM = '__custom';
+
+function tabEvents(root) {
+  const id = cal.calendar.id;
+  let editing = null;
+  let filter = '';
+
+  root.innerHTML = `
+  <div class="split">
+    <div class="card sticky">
+      <h2 id="ftitle">Add an event</h2>
+      <form id="ef" autocomplete="off">
+        <div class="row">
+          <div class="field"><label for="em">Month</label><select id="em">${MONTH_NAMES.map((m, i) => `<option value="${i + 1}">${m}</option>`).join('')}</select></div>
+          <div class="field" style="flex:0 0 90px"><label for="ed">Day</label><select id="ed"></select></div>
+        </div>
+        <div class="field" style="margin-top:1rem"><label for="en">Name</label><input id="en" placeholder="John's" required>
+          <div class="hint">Add the <strong>'s</strong> yourself, e.g. <em>John's</em> or <em>Mom and Dad's</em>.</div></div>
+        <div class="field"><label for="etsel">Event</label>
+          <select id="etsel">${EVENT_TYPES.map(t => `<option value="${t}">${t}</option>`).join('')}
+            <option value="">None (holiday or reminder)</option><option value="${CUSTOM}">Custom…</option></select>
+          <input id="et" maxlength="80" placeholder="Type your own, e.g. Baptism" style="margin-top:.4rem" hidden>
+          <div class="hint" id="ethint"></div></div>
+        <div class="field"><label for="ey" id="eylabel">Year it started</label><input id="ey" type="number" min="1900" max="2200" placeholder="e.g. 2003">
+          <div class="hint" id="eyhint">Birth year or wedding year. Used to show "21st Birthday". Leave blank to show no number.</div></div>
+        <label class="check"><input type="checkbox" id="eh"> <span>Don't show the number (hide the age)</span></label>
+        <label class="check" style="margin-top:.4rem"><input type="checkbox" id="eo"> <span>Only this year (a one-time event in ${cal.year})</span></label>
+        <p class="small" style="margin:1rem 0 0">Shows as: <strong id="eprev">—</strong></p>
+        <div class="error" id="eerr"></div>
+        <div class="row"><button class="primary" id="esave">Add event</button><button type="button" id="ecancel" hidden>Cancel</button></div>
+      </form>
+    </div>
+    <div>
+      <div class="toolbar">
+        <input type="search" id="esearch" placeholder="Search names…" aria-label="Search events">
+        <span class="muted small" id="ecount"></span>
+        <span style="flex:1"></span>
+        <label class="btn" style="margin:0">Import… <input type="file" id="eimport" accept=".xlsx,.xlsm,.csv" hidden></label>
+        <a class="btn" href="/api/calendars/${id}/export.csv">Export CSV</a>
+      </div>
+      <div id="elist"></div>
+    </div>
+  </div>`;
+
+  const f = {
+    m: $('#em', root), d: $('#ed', root), n: $('#en', root), sel: $('#etsel', root), t: $('#et', root), y: $('#ey', root), h: $('#eh', root), o: $('#eo', root),
+  };
+  const fillDays = () => {
+    const keep = Number(f.d.value) || 1;
+    const max = Number(f.m.value) === 2 ? 29 : daysInMonth(2025, Number(f.m.value));
+    f.d.innerHTML = Array.from({ length: max }, (_, i) => `<option>${i + 1}</option>`).join('');
+    f.d.value = String(Math.min(keep, max));
+  };
+  // The Event drop-down: a common event, nothing, or "Custom…" which shows a text box.
+  const getType = () => (f.sel.value === CUSTOM ? f.t.value.trim() : f.sel.value);
+  const setType = type => {
+    const known = type === '' || EVENT_TYPES.includes(type);
+    f.sel.value = known ? type : CUSTOM;
+    f.t.value = known ? '' : type;
+    showCustom();
+  };
+  const showCustom = () => {
+    f.t.hidden = f.sel.value !== CUSTOM;
+    $('#ethint', root).innerHTML = isWedding({ event_type: getType() })
+      ? 'Shows as the <strong>Wedding</strong> in the wedding year, then turns into an Anniversary every year after.'
+      : f.sel.value === '' ? 'Just the name is printed, e.g. "Family Reunion".' : '';
+  };
+  const formEvent = () => ({
+    month: Number(f.m.value), day: Number(f.d.value), name: f.n.value.trim(), event_type: getType(),
+    year_started: f.y.value ? Number(f.y.value) : null, hide_number: f.h.checked ? 1 : 0,
+    only_year: f.o.checked && !isWedding({ event_type: getType() }) ? (editing?.only_year || cal.year) : null,
+  });
+  // When the event is a Wedding, the year means the wedding year and is required.
+  const syncWedding = () => {
+    const on = isWedding({ event_type: getType() });
+    if (on) f.o.checked = false;
+    f.o.disabled = on; f.y.required = on;
+    $('#eylabel', root).textContent = on ? 'Year of the wedding' : 'Year it started';
+    $('#eyhint', root).textContent = on
+      ? 'It shows as the Wedding in this year, then 1st Anniversary, 2nd Anniversary… after that.'
+      : 'Birth year or wedding year. Used to show "21st Birthday". Leave blank to show no number.';
+  };
+  const updatePreview = () => {
+    const ev = formEvent();
+    if (!ev.name) { $('#eprev', root).textContent = '—'; return; }
+    let text = eventLabel(ev, cal.year);
+    if (isWedding(ev) && !ev.year_started) text += ' (add the wedding year so it becomes an anniversary afterward)';
+    else if (isWedding(ev)) {
+      const y = Math.max(cal.year, ev.year_started);
+      text = ev.year_started > cal.year
+        ? `Not shown until ${ev.year_started}: ${eventLabel(ev, ev.year_started)}, then ${eventLabel(ev, ev.year_started + 1)}`
+        : y === ev.year_started ? `${text} (in ${y + 1}: ${eventLabel(ev, y + 1)})` : text;
+    }
+    $('#eprev', root).textContent = text;
+  };
+  const resetForm = () => {
+    editing = null;
+    $('#ef', root).reset(); fillDays(); showCustom(); syncWedding();
+    $('#ftitle', root).textContent = 'Add an event'; $('#esave', root).textContent = 'Add event';
+    $('#ecancel', root).hidden = true; $('#eerr', root).textContent = '';
+    updatePreview(); drawList();
+  };
+  const startEdit = ev => {
+    editing = ev;
+    f.m.value = ev.month; fillDays(); f.d.value = ev.day; f.n.value = ev.name; setType(ev.event_type || '');
+    f.y.value = ev.year_started ?? ''; f.h.checked = !!ev.hide_number; f.o.checked = !!ev.only_year;
+    syncWedding();
+    $('#ftitle', root).textContent = 'Edit event'; $('#esave', root).textContent = 'Save changes';
+    $('#ecancel', root).hidden = false; updatePreview(); drawList();
+    $('#ef', root).closest('.card').scrollIntoView({ behavior: 'smooth', block: 'start' }); f.n.focus({ preventScroll: true });
+  };
+
+  function drawList() {
+    const q = filter.toLowerCase();
+    const shown = cal.events.filter(e => !q || `${e.name} ${e.event_type}`.toLowerCase().includes(q));
+    $('#ecount', root).textContent = `${cal.events.length} event${cal.events.length === 1 ? '' : 's'}`;
+    if (!cal.events.length) {
+      $('#elist', root).innerHTML = `<div class="card empty"><h3>No events yet</h3><p class="muted">Add birthdays and anniversaries with the form, or import your Excel calendar with <strong>Import…</strong>.</p></div>`;
+      return;
+    }
+    let html = '';
+    for (let m = 1; m <= 12; m++) {
+      const evs = shown.filter(e => e.month === m).sort((a, b) => a.day - b.day || a.id - b.id);
+      if (!evs.length) continue;
+      html += `<div class="ev-month"><h3>${MONTH_NAMES[m - 1]}</h3><ul class="ev-list">${evs.map(e => {
+        const meta = [isWedding(e) ? `wedding ${e.year_started}` : e.year_started ? `since ${e.year_started}` : 'no number', e.hide_number ? 'number hidden' : '',
+          e.only_year ? `only in ${e.only_year}` : ''].filter(Boolean).join(' · ');
+        return `<li class="${editing?.id === e.id ? 'editing' : ''}"><span class="ev-day">${e.day}</span>
+          <span class="ev-text">${esc(eventLabel(e, cal.year))}<div class="meta">${esc(meta)}</div></span>
+          <span class="ev-actions"><button class="link" data-edit="${e.id}">Edit</button><button class="link danger" data-del="${e.id}" aria-label="Delete ${esc(e.name)}">Delete</button></span></li>`;
+      }).join('')}</ul></div>`;
+    }
+    $('#elist', root).innerHTML = html || '<p class="muted">No events match your search.</p>';
+  }
+
+  f.m.onchange = () => { fillDays(); updatePreview(); };
+  for (const el of [f.d, f.n, f.t, f.y, f.h, f.o]) el.addEventListener('input', updatePreview);
+  f.t.addEventListener('input', syncWedding);
+  f.sel.addEventListener('change', () => {
+    showCustom(); syncWedding(); updatePreview();
+    if (f.sel.value === CUSTOM) f.t.focus();
+  });
+  $('#ecancel', root).onclick = resetForm;
+  $('#esearch', root).oninput = e => { filter = e.target.value; drawList(); };
+  $('#ef', root).addEventListener('submit', async e => {
+    e.preventDefault();
+    const body = formEvent();
+    try {
+      if (editing) {
+        const { event } = await api.patch(`/api/calendars/${id}/events/${editing.id}`, body);
+        cal.events = cal.events.map(x => (x.id === event.id ? event : x));
+        toast('Saved.');
+      } else {
+        const { event } = await api.post(`/api/calendars/${id}/events`, body);
+        cal.events.push(event);
+        toast(`Added ${eventLabel(event, cal.year)}.`);
+      }
+      const keepMonth = f.m.value;
+      resetForm(); f.m.value = keepMonth; fillDays(); f.n.focus();
+    } catch (err) { $('#eerr', root).textContent = err.message; }
+  });
+  $('#elist', root).addEventListener('click', async e => {
+    const ed = e.target.closest('[data-edit]'), del = e.target.closest('[data-del]');
+    if (ed) startEdit(cal.events.find(x => x.id === Number(ed.dataset.edit)));
+    if (del) {
+      const ev = cal.events.find(x => x.id === Number(del.dataset.del));
+      if (!await confirmBox(`Delete <strong>${esc(eventLabel(ev, cal.year))}</strong>? It will be removed from every year.`, 'Delete', true)) return;
+      try {
+        await api.del(`/api/calendars/${id}/events/${ev.id}`);
+        cal.events = cal.events.filter(x => x.id !== ev.id);
+        if (editing?.id === ev.id) resetForm(); else drawList();
+        toast('Deleted.');
+      } catch (err) { fail(err); }
+    }
+  });
+  $('#eimport', root).onchange = async e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const fd = new FormData(); fd.append('file', file);
+    try {
+      const r = await api.upload(`/api/calendars/${id}/import`, fd);
+      await loadCalendar(id, cal.year);
+      toast(`Imported ${r.added} event${r.added === 1 ? '' : 's'}${r.skipped ? `, skipped ${r.skipped} already here` : ''}${r.holidays ? `, turned on ${r.holidays} holidays` : ''}.`);
+      resetForm();
+    } catch (err) { fail(err); }
+    e.target.value = '';
+  };
+  fillDays(); showCustom(); drawList();
+}
+
+// ------------------------------------------------------------------ holidays tab
+
+function tabHolidays(root) {
+  const id = cal.calendar.id;
+  const enabled = new Set(cal.calendar.holidays);
+  const fmt = h => { const d = h.date(cal.year); return `${MONTH_NAMES[d.month - 1].slice(0, 3)} ${d.day}`; };
+  const sorted = [...HOLIDAYS].sort((a, b) => { const x = a.date(cal.year), y = b.date(cal.year); return x.month - y.month || x.day - y.day; });
+  root.innerHTML = `
+  <div class="card">
+    <h2>Holidays</h2>
+    <p class="muted">Tick the holidays to show. Their dates are worked out for each year automatically, so Mother's Day, Easter and Thanksgiving always land on the right day.</p>
+    <div class="toolbar"><button id="hall">Select all</button><button id="hnone">Clear all</button><button id="hdef">Reset to defaults</button><span class="saved-flag" id="hsaved"></span></div>
+    <div class="hol-grid">${sorted.map(h => `<label><input type="checkbox" value="${h.id}" ${enabled.has(h.id) ? 'checked' : ''}> ${esc(h.name)}<span class="date">${fmt(h)}</span></label>`).join('')}</div>
+    <p class="small muted" style="margin-top:1rem">Need a holiday that isn't listed? Add it on the Events tab with the Event box left blank.</p>
+  </div>`;
+  const save = debounce(async () => {
+    const holidays = $$('input[type=checkbox]', root).filter(c => c.checked).map(c => c.value);
+    try {
+      const r = await api.patch(`/api/calendars/${id}`, { holidays });
+      cal.calendar = r.calendar;
+      $('#hsaved', root).textContent = 'Saved';
+    } catch (err) { fail(err); }
+  }, 400);
+  root.addEventListener('change', save);
+  const setAll = fn => { $$('input[type=checkbox]', root).forEach(c => { c.checked = fn(c.value); }); save(); };
+  $('#hall', root).onclick = () => setAll(() => true);
+  $('#hnone', root).onclick = () => setAll(() => false);
+  $('#hdef', root).onclick = () => setAll(v => DEFAULT_HOLIDAYS.includes(v));
+}
+
+// ------------------------------------------------------------------ themes tab
+
+function tabThemes(root, startMonth) {
+  const id = cal.calendar.id;
+  let month = startMonth || 1;
+
+  function draw() {
+    const theme = cal.themes[month];
+    const { suggested, anyMonth } = templatesForMonth(month);
+    const others = TEMPLATES.filter(t => !suggested.includes(t) && !anyMonth.includes(t));
+    const tplButtons = list => list.map(t => `<button class="tpl ${t.id === theme.template_id ? 'active' : ''}" data-tpl="${t.id}" title="${esc(t.name)}">
+      <div class="thumb" data-thumb="${t.id}"></div><span class="name">${esc(t.name)}</span></button>`).join('');
+    root.innerHTML = `
+    <div class="month-strip">${MONTH_NAMES.map((m, i) => `<button data-month="${i + 1}" class="${i + 1 === month ? 'active' : ''}">${m.slice(0, 3)}</button>`).join('')}</div>
+    <div class="split themes-split">
+      <div class="stack">
+        <div class="card">
+          <h2>${MONTH_NAMES[month - 1]} theme</h2>
+          <h3 class="small muted">Made for ${MONTH_NAMES[month - 1]}</h3>
+          <div class="tpl-grid">${tplButtons(suggested)}</div>
+          <h3 class="small muted" style="margin-top:1rem">Any month</h3>
+          <div class="tpl-grid">${tplButtons(anyMonth)}</div>
+          <details style="margin-top:1rem"><summary><strong>More themes from other months</strong></summary>
+            <div class="tpl-grid" style="margin-top:.6rem">${tplButtons(others)}</div></details>
+          <button style="margin-top:1rem" id="applyall">Use “${esc(templateById(theme.template_id).name)}” for every month</button>
+        </div>
+        <div class="card">
+          <h2>Notes for ${MONTH_NAMES[month - 1]} ${cal.year}</h2>
+          <textarea id="notes" maxlength="2000" placeholder="Printed in the Notes box at the bottom of the page">${esc(cal.notes[month] || '')}</textarea>
+          <div class="saved-flag" id="nsaved"></div>
+        </div>
+      </div>
+      <div class="sticky preview-col">
+        <div class="toolbar"><strong>Preview</strong><span style="flex:1"></span>
+          <button id="prevm" aria-label="Previous month">‹</button><button id="nextm" aria-label="Next month">›</button>
+          <button class="primary" id="printone">Print this month</button></div>
+        <div class="preview-wrap" id="preview"></div>
+      </div>
+    </div>`;
+    drawPreview();
+    // template thumbnails: the top of a page in that theme
+    for (const el of $$('[data-thumb]', root)) {
+      const w = el.clientWidth || 170;
+      const page = renderMonthPage({ year: cal.year, month, calendar: cal.calendar, events: [], theme: { template_id: el.dataset.thumb } });
+      el.innerHTML = `<div style="--content-w:8in;--content-h:5in;zoom:${w / (8 * 96)}">${page}</div>`;
+    }
+  }
+  function drawPreview() {
+    const box = $('#preview', root);
+    box.innerHTML = paperHtml(month, { width: box.clientWidth - 32 });
+    settle(box);
+  }
+  async function saveTheme(patch) {
+    const theme = { template_id: cal.themes[month].template_id, ...patch };
+    try {
+      const r = await api.put(`/api/calendars/${id}/themes/${month}`, theme);
+      cal.themes[month] = r.theme;
+      draw();
+    } catch (err) { fail(err); }
+  }
+  const saveNotes = debounce(async text => {
+    try {
+      await api.put(`/api/calendars/${id}/notes/${cal.year}/${month}`, { text });
+      $('#nsaved', root).textContent = 'Saved';
+    } catch (err) { fail(err); }
+  }, 600);
+
+  root.onclick = async e => {
+    const mb = e.target.closest('[data-month]');
+    if (mb) { month = Number(mb.dataset.month); history.replaceState(null, '', `#/c/${id}/themes/${month}`); return draw(); }
+    const tb = e.target.closest('[data-tpl]');
+    if (tb) return saveTheme({ template_id: tb.dataset.tpl });
+    if (e.target.id === 'prevm' || e.target.id === 'nextm') {
+      month = ((month - 1 + (e.target.id === 'nextm' ? 1 : 11)) % 12) + 1;
+      history.replaceState(null, '', `#/c/${id}/themes/${month}`);
+      return draw();
+    }
+    if (e.target.id === 'printone') return printMonths([month]);
+    if (e.target.id === 'applyall') {
+      const t = templateById(cal.themes[month].template_id);
+      if (!await confirmBox(`Use <strong>${esc(t.name)}</strong> for all 12 months? This replaces the other months' themes.`, 'Use for every month')) return;
+      try {
+        const r = await api.put(`/api/calendars/${id}/themes`, { template_id: t.id });
+        for (const th of r.themes) cal.themes[th.month] = th;
+        toast('Theme applied to every month.'); draw();
+      } catch (err) { fail(err); }
+    }
+  };
+  root.oninput = e => {
+    if (e.target.id !== 'notes') return;
+    cal.notes[month] = e.target.value;
+    $('#nsaved', root).textContent = 'Saving…';
+    saveNotes(e.target.value);
+    const box = $('#preview', root);
+    const txt = box.querySelector('.cal-notes-text');
+    if (txt) { txt.textContent = e.target.value; fitCellText(box); }
+  };
+  draw();
+}
+
+// ------------------------------------------------------------------ print tab
+
+function tabPrint(root) {
+  const id = cal.calendar.id;
+  const picked = new Set(Array.from({ length: 12 }, (_, i) => i + 1));
+  root.innerHTML = `
+  <div class="card" style="margin-bottom:1rem">
+    <div class="row" style="align-items:center">
+      <div class="field" style="flex:0 1 260px"><label for="paper">Paper size</label>
+        <select id="paper">${Object.entries(PAPER).map(([k, p]) => `<option value="${k}" ${k === cal.calendar.paper ? 'selected' : ''}>${p.label}</option>`).join('')}</select></div>
+      <div class="field" style="flex:0 0 auto"><button id="pall">Select all</button> <button id="pnone">Clear</button></div>
+      <span style="flex:1"></span>
+      <button class="primary big" id="pgo">Print / Save as PDF</button>
+    </div>
+    <div class="print-help phone-only" style="margin-top:1rem"><strong>On an iPhone or iPad:</strong> tap the button above.
+      In the print screen, choose a printer to print, or tap the <strong>Share</strong> button at the top and choose
+      <strong>Save to Files</strong> to keep a PDF. If nothing opens when you're using the Home Screen icon, open the site in Safari and try again there.</div>
+    <div class="print-help computer-only" style="margin-top:1rem"><strong>To save a PDF:</strong> click the button above, then in the print window
+      <ol><li>set <em>Destination</em> (or <em>Printer</em>) to <strong>Save as PDF</strong>, or <strong>Microsoft Print to PDF</strong> on Windows,</li>
+      <li>set Layout to <strong>Landscape</strong>,</li>
+      <li>under <em>More settings</em>, turn on <strong>Background graphics</strong> so the colours print,</li>
+      <li>click <strong>Save</strong>. You'll get one page per month.</li></ol></div>
+  </div>
+  <div class="print-grid" id="pgrid"></div>`;
+
+  function drawGrid() {
+    const grid = $('#pgrid', root);
+    grid.innerHTML = Array.from({ length: 12 }, (_, i) => i + 1).map(m => `<div class="pick ${picked.has(m) ? '' : 'off'}" data-pick="${m}">
+      <label><input type="checkbox" ${picked.has(m) ? 'checked' : ''} data-m="${m}"> ${MONTH_NAMES[m - 1]}</label><div class="pv"></div></div>`).join('');
+    for (const pv of $$('.pv', grid)) {
+      const m = Number(pv.parentElement.dataset.pick);
+      pv.innerHTML = paperHtml(m, { width: pv.clientWidth });
+    }
+    settle(grid);
+    updateButton();
+  }
+  const updateButton = () => {
+    $('#pgo', root).textContent = picked.size === 12 ? 'Print / Save whole year as PDF' : `Print / Save ${picked.size} month${picked.size === 1 ? '' : 's'} as PDF`;
+    $('#pgo', root).disabled = picked.size === 0;
+  };
+  root.addEventListener('click', e => {
+    const card = e.target.closest('[data-pick]');
+    if (card && !e.target.matches('input')) {
+      const m = Number(card.dataset.pick);
+      if (picked.has(m)) picked.delete(m); else picked.add(m);
+      card.classList.toggle('off', !picked.has(m)); card.querySelector('input').checked = picked.has(m);
+      if (e.target.closest('label')) e.preventDefault();
+      updateButton();
+    }
+  });
+  root.addEventListener('change', async e => {
+    if (e.target.dataset.m) {
+      const m = Number(e.target.dataset.m);
+      if (e.target.checked) picked.add(m); else picked.delete(m);
+      e.target.closest('.pick').classList.toggle('off', !e.target.checked); updateButton();
+    }
+    if (e.target.id === 'paper') {
+      try { cal.calendar = (await api.patch(`/api/calendars/${id}`, { paper: e.target.value })).calendar; drawGrid(); }
+      catch (err) { fail(err); }
+    }
+  });
+  $('#pall', root).onclick = () => { for (let m = 1; m <= 12; m++) picked.add(m); drawGrid(); };
+  $('#pnone', root).onclick = () => { picked.clear(); drawGrid(); };
+  $('#pgo', root).onclick = () => printMonths([...picked].sort((a, b) => a - b));
+  drawGrid();
+}
+
+// ------------------------------------------------------------------ settings tab
+
+function tabSettings(root) {
+  const c = cal.calendar;
+  root.innerHTML = `
+  <div class="stack" style="max-width:640px">
+    <div class="card"><h2>Calendar settings</h2>
+      <form id="sf">
+        <div class="field"><label for="st">Calendar name</label><input id="st" value="${esc(c.title)}"></div>
+        <div class="row">
+          <div class="field"><label for="sw">Weeks start on</label><select id="sw"><option value="sunday">Sunday</option><option value="monday" ${c.week_start === 'monday' ? 'selected' : ''}>Monday</option></select></div>
+          <div class="field"><label for="sp">Paper size</label><select id="sp">${Object.entries(PAPER).map(([k, p]) => `<option value="${k}" ${k === c.paper ? 'selected' : ''}>${p.label}</option>`).join('')}</select></div>
+        </div>
+        <div class="row" style="margin-top:1rem"><button class="primary">Save</button></div>
+      </form></div>
+    <div class="card"><h2>Copy or back up</h2>
+      <p class="muted small">Make a copy to start a calendar for another part of the family, or download your events as a spreadsheet file (CSV) to keep a backup.</p>
+      <div class="row"><button id="scopy">Duplicate this calendar</button><a class="btn" href="/api/calendars/${c.id}/export.csv">Download events (CSV)</a></div></div>
+    <div class="card"><h2>Delete calendar</h2><p class="muted small">This removes the calendar, its events, themes and notes. It can't be undone.</p>
+      <button class="danger" id="sdel">Delete this calendar</button></div>
+  </div>`;
+  $('#sf', root).addEventListener('submit', async e => {
+    e.preventDefault();
+    try {
+      const r = await api.patch(`/api/calendars/${c.id}`, { title: $('#st', root).value, week_start: $('#sw', root).value, paper: $('#sp', root).value });
+      cal.calendar = r.calendar; toast('Saved.'); render();
+    } catch (err) { fail(err); }
+  });
+  $('#scopy', root).onclick = async () => {
+    try { const { id } = await api.post(`/api/calendars/${c.id}/copy`); cal = null; toast('Copied. You\'re now editing the copy.'); go(`#/c/${id}/settings`); }
+    catch (err) { fail(err); }
+  };
+  $('#sdel', root).onclick = async () => {
+    if (!await confirmBox(`Delete <strong>${esc(c.title)}</strong> and everything in it?`, 'Delete calendar', true)) return;
+    try { await api.del(`/api/calendars/${c.id}`); cal = null; toast('Calendar deleted.'); go('#/calendars'); }
+    catch (err) { fail(err); }
+  };
+}
+
+// ------------------------------------------------------------------ account
+
+function viewAccount() {
+  app.innerHTML = `
+  <div class="stack" style="max-width:560px;margin:0 auto">
+    <div class="card"><h1>Your account</h1><p>${esc(user.name || '')}<br><span class="muted">${esc(user.email)}</span></p>
+      <button id="logout">Log out</button></div>
+    <div class="card"><h2>Change password</h2><form id="pf">
+      <div class="field"><label for="pc">Current password</label><input id="pc" type="password" autocomplete="current-password"></div>
+      <div class="field"><label for="pn">New password</label><input id="pn" type="password" autocomplete="new-password" minlength="8"></div>
+      <div class="error" id="perr"></div><button class="primary">Change password</button></form></div>
+    <div class="card"><h2>Delete account</h2><p class="small muted">Deletes your account and all of your calendars and events.</p>
+      <button class="danger" id="delacct">Delete my account…</button></div>
+  </div>`;
+  $('#logout').onclick = async () => { await api.post('/api/auth/logout'); user = null; cal = null; go('#/'); };
+  $('#pf').addEventListener('submit', async e => {
+    e.preventDefault();
+    try {
+      await api.post('/api/auth/change-password', { current: $('#pc').value, password: $('#pn').value });
+      e.target.reset(); $('#perr').textContent = ''; toast('Password changed.');
+    } catch (err) { $('#perr').textContent = err.message; }
+  });
+  $('#delacct').onclick = () => dialog(`<h2>Delete your account?</h2><p>All of your calendars and events will be permanently deleted.</p>
+    <form id="df"><div class="field"><label for="dp">Type your password to confirm</label><input id="dp" type="password" autocomplete="current-password"></div>
+    <div class="error" id="derr"></div><div class="buttons"><button type="button" data-close="cancel">Cancel</button><button class="danger solid">Delete everything</button></div></form>`,
+  (d, done) => d.querySelector('#df').addEventListener('submit', async e => {
+    e.preventDefault();
+    try { await api.del('/api/auth/account', { password: d.querySelector('#dp').value }); user = null; cal = null; done(true); go('#/'); }
+    catch (err) { d.querySelector('#derr').textContent = err.message; }
+  }));
+}
+
+// ------------------------------------------------------------------ start
+
+window.addEventListener('hashchange', render);
+window.addEventListener('resize', debounce(() => {
+  if (/^#\/c\/\d+\/(themes|print)/.test(location.hash) || location.hash === '' || location.hash === '#/') render();
+}, 300));
+(async () => {
+  try { ({ user } = await api.get('/api/auth/me')); } catch { user = null; }
+  render();
+})();

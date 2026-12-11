@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Family Calendar Maker</title>
+  <meta name="description" content="Make printable family calendars with everyone's birthdays and anniversaries. Enter them once and they carry over every year.">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <!-- Lets people pin the site to their iPhone/iPad Home Screen (Safari: Share → Add to Home Screen) -->
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <meta name="theme-color" content="#2f6f4f">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Family Calendar">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <link rel="stylesheet" href="/css/fonts.css">
+  <link rel="stylesheet" href="/css/app.css">
+  <link rel="stylesheet" href="/css/calendar.css">
+  <style id="page-size">@page { size: letter landscape; margin: 0.35in; }</style>
+  <script type="module" src="/js/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a href="#/" class="brand"><img src="/favicon.svg" alt="" width="28" height="28"> <span>Family Calendar<span class="brand-long"> Maker</span></span></a>
+    <nav id="nav"></nav>
+  </header>
+  <main id="app" tabindex="-1"><p class="loading">Loading…</p></main>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <div id="print-root" aria-hidden="true"></div>
+</body>
+</html>
