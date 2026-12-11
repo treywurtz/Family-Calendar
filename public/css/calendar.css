@@ -15,6 +15,9 @@
   overflow: hidden;
 }
 .cal-page * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+/* Phones (especially iPhone Safari) enlarge small text in narrow layouts. The month page is a
+   scaled-down picture of the printed page, so it must keep its real sizes. */
+.cal-page, .cal-page * { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 
 /* ---- header */
 .cal-head {
