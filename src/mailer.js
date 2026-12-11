@@ -1,4 +1,4 @@
-// Sends email (used for "Forgot password").
+// Sends email: password resets, invitations, and (if switched on) backups.
 //
 // Render's free plan blocks ordinary email sending (SMTP), so online we use Brevo's
 // web API instead: set BREVO_API_KEY and MAIL_FROM_EMAIL (a sender address you've
@@ -23,7 +23,7 @@ export function emailConfigured() {
   return Boolean((process.env.BREVO_API_KEY && process.env.MAIL_FROM_EMAIL) || smtp);
 }
 
-async function sendWithBrevo({ to, subject, text, html }) {
+async function sendWithBrevo({ to, subject, text, html, attachments }) {
   const res = await fetch('https://api.brevo.com/v3/smtp/email', {
     method: 'POST',
     headers: { 'api-key': process.env.BREVO_API_KEY, 'content-type': 'application/json', accept: 'application/json' },
@@ -33,6 +33,7 @@ async function sendWithBrevo({ to, subject, text, html }) {
       subject,
       textContent: text,
       ...(html ? { htmlContent: html } : {}),
+      ...(attachments?.length ? { attachment: attachments.map(a => ({ name: a.name, content: Buffer.from(a.content).toString('base64') })) } : {}),
     }),
     signal: AbortSignal.timeout(15000),
   });
@@ -40,12 +41,13 @@ async function sendWithBrevo({ to, subject, text, html }) {
 }
 
 /** Sends one email. Throws if the email service refuses it. */
-export async function sendMail({ to, subject, text, html }) {
-  if (process.env.BREVO_API_KEY && process.env.MAIL_FROM_EMAIL) return sendWithBrevo({ to, subject, text, html });
+export async function sendMail({ to, subject, text, html, attachments }) {
+  if (process.env.BREVO_API_KEY && process.env.MAIL_FROM_EMAIL) return sendWithBrevo({ to, subject, text, html, attachments });
   if (smtp) {
-    return smtp.sendMail({ from: `"${fromName()}" <${process.env.MAIL_FROM_EMAIL || process.env.SMTP_USER}>`, to, subject, text, html });
+    return smtp.sendMail({ from: `"${fromName()}" <${process.env.MAIL_FROM_EMAIL || process.env.SMTP_USER}>`, to, subject, text, html,
+      attachments: attachments?.map(a => ({ filename: a.name, content: a.content })) });
   }
-  console.log(`\n[email not set up — would send]\nTo: ${to}\nSubject: ${subject}\n\n${text}\n`);
+  console.log(`\n[email not set up — would send]\nTo: ${to}\nSubject: ${subject}\n\n${text}\n${attachments?.length ? `(attached: ${attachments.map(a => a.name).join(', ')})\n` : ''}`);
 }
 
 // Brevo switches off API keys that go 90 days without being used. The site may go months

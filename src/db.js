@@ -100,6 +100,8 @@ const MIGRATIONS = [
       created_at  TEXT NOT NULL DEFAULT (datetime('now'))
     )`,
   ],
+  // 6 — small bits the server remembers, e.g. when the last backup email went out
+  [`CREATE TABLE app_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)`],
 ];
 
 // Rows come back as plain objects; ids as ordinary numbers.

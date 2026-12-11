@@ -12,6 +12,7 @@ import { authMiddleware, authRouter } from './src/auth.js';
 import { calendarRouter, feedHandler } from './src/calendars.js';
 import { invitesRouter } from './src/sharing.js';
 import { keepEmailKeyActive } from './src/mailer.js';
+import { makeBackup, maybeEmailBackup } from './src/backup.js';
 
 export function createApp({ db, production = process.env.NODE_ENV === 'production' } = {}) {
   const app = express();
@@ -50,7 +51,8 @@ export function createApp({ db, production = process.env.NODE_ENV === 'productio
   // Visited once a day by cron-job.org: keeps the database and the email key in use.
   app.get('/api/health', async (_req, res) => {
     await db.get('SELECT 1 AS ok');
-    res.json({ ok: true, email: await keepEmailKeyActive() });
+    const email = await keepEmailKeyActive();
+    res.json({ ok: true, email, backups: await maybeEmailBackup(db) });
   });
 
   // Public settings the pages need (no secrets).
@@ -72,7 +74,15 @@ export function createApp({ db, production = process.env.NODE_ENV === 'productio
     ]);
     const byDay = await db.all(`SELECT date(created_at) AS day, COUNT(*) AS n FROM users
       WHERE created_at >= datetime('now', '-30 days') GROUP BY day ORDER BY day`);
-    res.json({ users, users7, users30, calendars, events, active7, byDay });
+    const backups = String(process.env.BACKUP_EMAILS || 'off').trim().toLowerCase();
+    res.json({ users, users7, users30, calendars, events, active7, byDay, backups: ['weekly', 'monthly'].includes(backups) ? backups : 'off' });
+  });
+  // Owner-only: a copy of everything saved on the site, as a .zip.
+  app.get('/api/owner/backup', async (req, res) => {
+    if (!isOwner(req)) return res.status(404).json({ error: 'Not found.' });
+    const { buffer, name } = await makeBackup(db);
+    res.set({ 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename="${name}"`, 'Cache-Control': 'no-store' });
+    res.send(buffer);
   });
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found.' }));
 

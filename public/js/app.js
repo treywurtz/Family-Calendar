@@ -1229,7 +1229,8 @@ function viewPrivacy() {
       them your name and the calendar's name. If you set up a link for your phone's calendar app, anyone who has that link can see
       the birthdays and anniversaries in it, so only share it with family. The person who runs the site can technically
       reach the database that stores them, but will only look at it if it's needed to keep the site working or fix
-      a problem, or if the law requires it.</p>
+      a problem, or if the law requires it. They may also keep private backup copies of the database, so calendars
+      can be brought back if something goes wrong; backups are kept only as long as they're useful.</p>
 
     <h2>Services that help run the site</h2>
     <p>Your information is handled by these companies, only as needed to run the site:</p>
@@ -1285,6 +1286,14 @@ async function viewOwner() {
     ${stats.byDay.length ? `<div class="bars">${stats.byDay.map(d => `<div class="bar-row"><span class="small">${esc(d.day)}</span>
       <span class="bar" style="width:${(d.n / max) * 100}%"></span><span class="small">${d.n}</span></div>`).join('')}</div>`
       : '<p class="muted">No new accounts in the last 30 days.</p>'}
+  </div>
+  <div class="card" style="margin-top:1rem"><h2>Backups</h2>
+    <p class="small">A backup is one .zip file with every account, calendar, event, theme and note on the site.
+      Keep it somewhere private, since it has everyone's names and emails in it.</p>
+    <p class="small muted">${stats.backups === 'off'
+      ? 'Backup emails are <strong>off</strong>. To get one by email automatically, set <strong>BACKUP_EMAILS</strong> to <strong>weekly</strong> or <strong>monthly</strong> in Render → Environment.'
+      : `Backup emails are <strong>on (${esc(stats.backups)})</strong>; they're sent to the owner email. To stop them, set <strong>BACKUP_EMAILS</strong> to <strong>off</strong> in Render → Environment.`}</p>
+    <a class="btn btn-primary" href="/api/owner/backup" download>Download backup now</a>
   </div>`;
 }
 
