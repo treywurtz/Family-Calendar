@@ -828,15 +828,13 @@ function tabThemes(root, startMonth) {
 function tabPrint(root) {
   const id = cal.calendar.id;
   const picked = new Set(Array.from({ length: 12 }, (_, i) => i + 1));
+  let includeCover = true; // only matters for people who can't change the calendar's cover setting
   root.innerHTML = `
   <div class="card" style="margin-bottom:1rem">
     <div class="row" style="align-items:center">
       <div class="field" style="flex:0 1 260px"><label for="paper">Paper size</label>
         <select id="paper">${Object.entries(PAPER).map(([k, p]) => `<option value="${k}" ${k === cal.calendar.paper ? 'selected' : ''}>${p.label}</option>`).join('')}</select></div>
       <div class="field" style="flex:0 0 auto"><button id="pall">Select all</button> <button id="pnone">Clear</button></div>
-      <div class="field cover-pick edit-only" style="flex:0 1 300px"><label class="check" style="margin:0"><input type="checkbox" id="pcover" ${cal.calendar.cover_template ? 'checked' : ''}>
-        <span>Cover page</span></label>
-        <div class="hint">Your calendar's name and the year. <a href="#/c/${id}/themes/cover">Change its theme</a></div></div>
       <span style="flex:1"></span>
       <div class="print-actions">
         <button class="primary big" id="pdl">Download PDF</button>
@@ -856,7 +854,13 @@ function tabPrint(root) {
 
   function drawGrid() {
     const grid = $('#pgrid', root);
-    const coverCard = cal.calendar.cover_template ? `<div class="pick"><label>Cover page</label><div class="pv pv-cover"></div></div>` : '';
+    // The cover sits first, with a tick box like the months. Editors turning it on or off saves it;
+    // people who can only view can still leave it out of their own printout.
+    const coverOn = !!cal.calendar.cover_template && includeCover;
+    const coverCard = canEdit() || cal.calendar.cover_template ? `<div class="pick ${coverOn ? '' : 'off'}" data-pick-cover>
+      <label><input type="checkbox" id="pcover" ${coverOn ? 'checked' : ''}> Cover page</label>
+      ${canEdit() ? `<a class="small cover-theme-link" href="#/c/${id}/themes/cover">Change its theme</a>` : ''}
+      <div class="pv pv-cover"></div></div>` : '';
     grid.innerHTML = coverCard + Array.from({ length: 12 }, (_, i) => i + 1).map(m => `<div class="pick ${picked.has(m) ? '' : 'off'}" data-pick="${m}">
       <label><input type="checkbox" ${picked.has(m) ? 'checked' : ''} data-m="${m}"> ${MONTH_NAMES[m - 1]}</label><div class="pv"></div></div>`).join('');
     for (const pv of $$('.pv', grid)) {
@@ -868,7 +872,7 @@ function tabPrint(root) {
     updateButton();
   }
   const updateButton = () => {
-    const hasCover = !!cal.calendar.cover_template;
+    const hasCover = !!cal.calendar.cover_template && includeCover;
     const what = picked.size === 12 ? 'whole year' : picked.size === 0 ? 'cover only' : `${picked.size} month${picked.size === 1 ? '' : 's'}`;
     if (!making) $('#pdl', root).textContent = `Download PDF (${what})`;
     $('#pgo', root).textContent = `Print ${what}`;
@@ -876,6 +880,8 @@ function tabPrint(root) {
     $('#pdl', root).disabled = (picked.size === 0 && !hasCover) || making;
   };
   root.addEventListener('click', e => {
+    const cc = e.target.closest('[data-pick-cover]');
+    if (cc && !e.target.matches('input, a') && !e.target.closest('label')) { $('#pcover', root).click(); return; }
     const card = e.target.closest('[data-pick]');
     if (card && !e.target.matches('input')) {
       const m = Number(card.dataset.pick);
@@ -899,25 +905,31 @@ function tabPrint(root) {
   });
   $('#pall', root).onclick = () => { for (let m = 1; m <= 12; m++) picked.add(m); drawGrid(); };
   $('#pnone', root).onclick = () => { picked.clear(); drawGrid(); };
-  $('#pgo', root).onclick = () => printMonths([...picked].sort((a, b) => a - b), cal, !!cal.calendar.cover_template);
+  $('#pgo', root).onclick = () => printMonths([...picked].sort((a, b) => a - b), cal, !!cal.calendar.cover_template && includeCover);
   const saveCover = async value => {
     try { cal.calendar = (await api.patch(`/api/calendars/${id}`, { cover_template: value })).calendar; drawGrid(); }
     catch (err) { fail(err); }
   };
-  $('#pcover', root).onchange = e => saveCover(e.target.checked ? coverTemplate() : null);
+  root.addEventListener('change', e => {
+    if (e.target.id !== 'pcover') return;
+    includeCover = e.target.checked;
+    if (canEdit()) saveCover(e.target.checked ? coverTemplate() : null);
+    else drawGrid();
+  });
 
   // Download PDF: makes the file here in the browser, then offers it to open, save or share.
   let making = false;
   if (isPhone()) $('#pgo', root).hidden = true;
   $('#pdl', root).onclick = async () => {
     const months = [...picked].sort((a, b) => a - b);
-    if (!months.length && !cal.calendar.cover_template) return toast('Pick at least one month.', true);
+    const withCover = !!cal.calendar.cover_template && includeCover;
+    if (!months.length && !withCover) return toast('Pick at least one month.', true);
     const btn = $('#pdl', root), ready = $('#pready', root);
     making = true; btn.disabled = true; ready.hidden = true;
     try {
       const pdf = await createPdf(months, (done, total) => {
         btn.textContent = done < total ? `Making PDF… ${done + 1} of ${total}` : 'Finishing…';
-      }, !!cal.calendar.cover_template);
+      }, withCover);
       ready.innerHTML = pdfReadyHtml(pdf);
       wirePdfReady(ready, pdf);
       ready.hidden = false;
