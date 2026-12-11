@@ -45,8 +45,21 @@ export function createApp({ db, production = process.env.NODE_ENV === 'productio
   app.get('/api/health', async (_req, res) => { await db.get('SELECT 1 AS ok'); res.json({ ok: true }); });
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found.' }));
 
-  app.use(express.static(path.join(root, 'public'), { extensions: ['html'], maxAge: production ? '1h' : 0 }));
-  app.get('/{*splat}', (_req, res) => res.sendFile(path.join(root, 'public', 'index.html')));
+  // Fonts and icons never change, so browsers may keep them. Everything else is checked on every visit
+  // (a quick "has it changed?" question), so updates show up on a normal reload.
+  for (const dir of ['fonts', 'icons']) {
+    app.use(`/${dir}`, express.static(path.join(root, 'public', dir), {
+      setHeaders: res => res.setHeader('Cache-Control', 'public, max-age=2592000'),
+    }));
+  }
+  app.use(express.static(path.join(root, 'public'), {
+    extensions: ['html'],
+    setHeaders: res => res.setHeader('Cache-Control', 'no-cache'),
+  }));
+  app.get('/{*splat}', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-cache');
+    res.sendFile(path.join(root, 'public', 'index.html'));
+  });
 
   // eslint-disable-next-line no-unused-vars
   app.use((err, _req, res, _next) => {
