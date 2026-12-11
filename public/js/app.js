@@ -1034,7 +1034,10 @@ function tabSettings(root) {
       <strong>Can view</strong> lets them look, print and download the PDF. Only you can share it or delete it.</p>
       ${data.members.length ? `<h3 class="small muted">People with access</h3><ul class="member-list">${data.members.map(m => `<li>
         <span class="who"><strong>${esc(m.name || m.email)}</strong>${m.name ? `<br><span class="muted small">${esc(m.email)}</span>` : ''}</span>
-        ${roleSelect(`role="${m.user_id}"`, m.role)}<button class="link danger" data-remove="${m.user_id}">Remove</button></li>`).join('')}</ul>` : ''}
+        ${roleSelect(`role="${m.user_id}"`, m.role)}<button class="link" data-owner="${m.user_id}" data-owner-name="${esc(m.name || m.email)}">Make owner</button>
+        <button class="link danger" data-remove="${m.user_id}">Remove</button></li>`).join('')}</ul>
+      <p class="hint">“Make owner” hands this calendar to someone you trust, so they can keep it going and share it.
+        You'll still be able to edit it.</p>` : ''}
       ${data.invites.length ? `<h3 class="small muted">Invited, not joined yet</h3><ul class="member-list">${data.invites.map(i => `<li>
         <span class="who">${esc(i.email)}<br><span class="muted small">${i.role === 'editor' ? 'Can edit' : 'Can view'}</span></span>
         <button class="link" data-resend="${esc(i.email)}" data-resend-role="${i.role}">Send again</button>
@@ -1074,6 +1077,19 @@ function tabSettings(root) {
       catch (err) { fail(err); }
     };
     box.onclick = async e => {
+      const own = e.target.closest('[data-owner]');
+      if (own) {
+        const who = esc(own.dataset.ownerName);
+        if (!await confirmBox(`Make <strong>${who}</strong> the owner of <strong>${esc(c.title)}</strong>?
+          <br><br>They'll be able to share it, change who can edit it, and delete it. You'll stay on it with <strong>Can edit</strong>,
+          and only ${who} could make you the owner again.`, 'Make them the owner', true)) return;
+        try {
+          await api.post(`/api/calendars/${c.id}/transfer`, { userId: Number(own.dataset.owner) });
+          toast(`${own.dataset.ownerName} is now the owner.`);
+          cal = null; render();
+        } catch (err) { fail(err); }
+        return;
+      }
       const rem = e.target.closest('[data-remove]'), can = e.target.closest('[data-cancel]'), again = e.target.closest('[data-resend]');
       if (rem) {
         if (!await confirmBox('Remove this person? The calendar will disappear from their list.', 'Remove', true)) return;

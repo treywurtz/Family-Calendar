@@ -106,3 +106,45 @@ test('sharing: invites, can-edit vs can-view, removing, leaving', async () => {
     assert.equal((await kid.call('GET', '/api/calendars')).body.calendars.length, 1, 'kid keeps their own copy');
   } finally { console.log = origLog; server.close(); }
 });
+
+test('sharing: the owner can hand the calendar to a family member', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fcm-own-'));
+  const db = await openDb({ url: `file:${path.join(dir, 't.db')}` });
+  const server = createApp({ db }).listen(0);
+  await new Promise(r => server.once('listening', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const origLog = console.log; console.log = () => {};
+  try {
+    const dad = client(base), son = client(base), other = client(base);
+    await dad.call('POST', '/api/auth/signup', { email: 'dad@x.com', password: 'password1', name: 'Dad' });
+    await son.call('POST', '/api/auth/signup', { email: 'son@x.com', password: 'password1', name: 'Son' });
+    await other.call('POST', '/api/auth/signup', { email: 'o@x.com', password: 'password1' });
+    const { body: { id } } = await dad.call('POST', '/api/calendars', { title: 'Family', year: 2027 });
+    await dad.call('POST', `/api/calendars/${id}/events`, { month: 5, day: 2, name: 'Grandma', event_type: 'Birthday' });
+    const sonId = (await son.call('GET', '/api/auth/me')).body.user.id;
+    const otherId = (await other.call('GET', '/api/auth/me')).body.user.id;
+
+    // only to someone it's shared with, and only by the owner
+    assert.equal((await dad.call('POST', `/api/calendars/${id}/transfer`, { userId: otherId })).status, 400);
+    const t = (await dad.call('POST', `/api/calendars/${id}/invites`, { email: 'son@x.com', role: 'viewer' })).body.link.split('/invite/')[1];
+    await son.call('POST', `/api/invites/${t}/accept`);
+    assert.equal((await son.call('POST', `/api/calendars/${id}/transfer`, { userId: sonId })).status, 403);
+
+    assert.equal((await dad.call('POST', `/api/calendars/${id}/transfer`, { userId: sonId })).status, 200);
+    const sonView = (await son.call('GET', `/api/calendars/${id}`)).body;
+    assert.equal(sonView.role, 'owner');
+    assert.equal(sonView.events.length, 1, 'everything comes along');
+    assert.equal((await dad.call('GET', `/api/calendars/${id}`)).body.role, 'editor', 'the old owner can still edit');
+    const people = (await son.call('GET', `/api/calendars/${id}/sharing`)).body.members;
+    assert.deepEqual(people.map(m => [m.email, m.role]), [['dad@x.com', 'editor']]);
+    // the old owner can now leave, and the new owner keeps it
+    assert.equal((await dad.call('DELETE', `/api/calendars/${id}/members/me`)).status, 200);
+    assert.equal((await son.call('GET', `/api/calendars/${id}`)).status, 200);
+    // and deleting the old owner's account doesn't touch it
+    await dad.call('DELETE', '/api/auth/account', { password: 'password1' });
+    assert.equal((await son.call('GET', `/api/calendars/${id}`)).body.events.length, 1);
+  } finally {
+    console.log = origLog;
+    server.close();
+  }
+});

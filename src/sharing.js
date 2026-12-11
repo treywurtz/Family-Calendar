@@ -84,6 +84,30 @@ export function sharingRoutes(r, db, access) {
     res.json({ ok: true });
   });
 
+  // The owner hands the calendar to someone it's already shared with. They become the owner;
+  // the old owner stays on it as an editor (and can leave afterwards if they want).
+  r.post('/:id/transfer', async (req, res) => {
+    const cal = await access(req, 'owner');
+    const to = await db.get(`SELECT u.id, u.name, u.email FROM calendar_members m JOIN users u ON u.id = m.user_id
+      WHERE m.calendar_id = ? AND m.user_id = ?`, [cal.id, Number(req.body.userId)]);
+    if (!to) throw new HttpError(400, 'You can only hand the calendar to someone it\'s already shared with.');
+    await db.batch([
+      ['UPDATE calendars SET user_id = ?, updated_at = datetime(\'now\') WHERE id = ?', [to.id, cal.id]],
+      ['DELETE FROM calendar_members WHERE calendar_id = ? AND user_id = ?', [cal.id, to.id]],
+      [`INSERT INTO calendar_members (calendar_id, user_id, role) VALUES (?, ?, 'editor')
+        ON CONFLICT(calendar_id, user_id) DO UPDATE SET role = 'editor'`, [cal.id, req.user.id]],
+    ]);
+    const from = req.user.name || req.user.email;
+    sendMail({
+      to: to.email,
+      subject: `${from} made you the owner of ${cal.title}`,
+      text: `${from} has made you the owner of the calendar "${cal.title}" on Family Calendar Maker.\n\n`
+        + `You can now share it with other family members, change who can edit it, and set up the phone-calendar link.\n`
+        + `${from} can still edit it. Open it here: ${baseUrl(req)}/#/c/${cal.id}/settings`,
+    }).catch(err => console.error('Ownership email failed:', err.message));
+    res.json({ ok: true });
+  });
+
   // The owner removes someone, or anyone removes themselves ("me") to leave a shared calendar.
   r.delete('/:id/members/:userId', async (req, res) => {
     const leaving = req.params.userId === 'me';
