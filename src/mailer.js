@@ -1,10 +1,17 @@
-// Sends email (used for password resets). Configure SMTP_* in .env once the site
-// is online. Until then, emails are printed to the server log so you can test.
+// Sends email (used for "Forgot password").
+//
+// Render's free plan blocks ordinary email sending (SMTP), so online we use Brevo's
+// web API instead: set BREVO_API_KEY and MAIL_FROM_EMAIL (a sender address you've
+// verified in Brevo), plus optional MAIL_FROM_NAME.
+// SMTP_* settings still work on hosts that allow SMTP. With neither set, emails are
+// written to the server log instead, which is handy for testing on your own computer.
 import nodemailer from 'nodemailer';
 
-let transport = null;
+const fromName = () => process.env.MAIL_FROM_NAME || 'Family Calendar Maker';
+
+let smtp = null;
 if (process.env.SMTP_HOST) {
-  transport = nodemailer.createTransport({
+  smtp = nodemailer.createTransport({
     host: process.env.SMTP_HOST,
     port: Number(process.env.SMTP_PORT || 587),
     secure: Number(process.env.SMTP_PORT) === 465,
@@ -12,10 +19,31 @@ if (process.env.SMTP_HOST) {
   });
 }
 
-export async function sendMail({ to, subject, text }) {
-  if (!transport) {
-    console.log(`\n[email not configured — would send]\nTo: ${to}\nSubject: ${subject}\n\n${text}\n`);
-    return;
+export function emailConfigured() {
+  return Boolean((process.env.BREVO_API_KEY && process.env.MAIL_FROM_EMAIL) || smtp);
+}
+
+async function sendWithBrevo({ to, subject, text, html }) {
+  const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+    method: 'POST',
+    headers: { 'api-key': process.env.BREVO_API_KEY, 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify({
+      sender: { name: fromName(), email: process.env.MAIL_FROM_EMAIL },
+      to: [{ email: to }],
+      subject,
+      textContent: text,
+      ...(html ? { htmlContent: html } : {}),
+    }),
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) throw new Error(`Brevo said ${res.status}: ${(await res.text()).slice(0, 300)}`);
+}
+
+/** Sends one email. Throws if the email service refuses it. */
+export async function sendMail({ to, subject, text, html }) {
+  if (process.env.BREVO_API_KEY && process.env.MAIL_FROM_EMAIL) return sendWithBrevo({ to, subject, text, html });
+  if (smtp) {
+    return smtp.sendMail({ from: `"${fromName()}" <${process.env.MAIL_FROM_EMAIL || process.env.SMTP_USER}>`, to, subject, text, html });
   }
-  await transport.sendMail({ from: process.env.MAIL_FROM || process.env.SMTP_USER, to, subject, text });
+  console.log(`\n[email not set up — would send]\nTo: ${to}\nSubject: ${subject}\n\n${text}\n`);
 }

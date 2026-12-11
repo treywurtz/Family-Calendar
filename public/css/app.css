@@ -189,3 +189,14 @@ dialog .buttons { display: flex; justify-content: flex-end; gap: .5rem; margin-t
 #toast.show { visibility: visible; transform: translateX(-50%) translateY(0); }
 #toast.err { background: var(--danger); }
 .saved-flag { font-size: .8rem; color: var(--muted); }
+
+/* ---- footer, privacy page, owner page */
+.site-footer { text-align: center; color: var(--muted); font-size: .85rem; padding: 1.5rem 1rem calc(2rem + env(safe-area-inset-bottom)); }
+.site-footer a { color: var(--muted); }
+.prose h2 { font-size: 1.15rem; margin-top: 1.6rem; }
+.prose ul { padding-left: 1.2rem; } .prose li { margin-bottom: .35rem; }
+.stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: .75rem; }
+.stat-n { font-family: 'Fredoka', sans-serif; font-size: 2rem; font-weight: 600; color: var(--primary); }
+.bars { display: grid; gap: .3rem; }
+.bar-row { display: grid; grid-template-columns: 6.5rem 1fr 2rem; gap: .5rem; align-items: center; }
+.bar { height: .8rem; background: var(--primary); border-radius: 4px; min-width: 2px; }

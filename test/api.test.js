@@ -87,3 +87,48 @@ test('accounts, calendars, privacy, import', async () => {
     assert.equal((await a.call('GET', '/api/calendars')).status, 401);
   } finally { server.close(); }
 });
+
+test('password reset, login limits, owner numbers', async () => {
+  process.env.OWNER_EMAIL = 'owner@x.com';
+  process.env.CONTACT_EMAIL = 'hello@x.com';
+  const { server, base } = await start();
+  const logged = [];
+  const origLog = console.log;
+  console.log = (...a) => { logged.push(a.join(' ')); };
+  try {
+    const owner = client(base), other = client(base), anon = client(base);
+    await owner.call('POST', '/api/auth/signup', { email: 'owner@x.com', password: 'password1', name: 'Owner' });
+    await other.call('POST', '/api/auth/signup', { email: 'other@x.com', password: 'password2' });
+
+    // config is public; owner flag only for the owner
+    assert.deepEqual((await anon.call('GET', '/api/config')).body, { contactEmail: 'hello@x.com', owner: false });
+    assert.equal((await owner.call('GET', '/api/config')).body.owner, true);
+    // owner numbers: owner only, and totals only
+    assert.equal((await other.call('GET', '/api/owner/stats')).status, 404);
+    const stats = (await owner.call('GET', '/api/owner/stats')).body;
+    assert.equal(stats.users, 2);
+    assert.ok(!JSON.stringify(stats).includes('@'), 'no email addresses in owner numbers');
+
+    // forgot password: same answer for unknown emails; a real one gets a working link
+    assert.equal((await anon.call('POST', '/api/auth/forgot', { email: 'nobody@x.com' })).status, 200);
+    assert.equal((await anon.call('POST', '/api/auth/forgot', { email: 'other@x.com' })).status, 200);
+    const link = logged.join('\n').match(/#\/reset\/([\w-]+)/);
+    assert.ok(link, 'reset link was produced');
+    assert.equal((await anon.call('POST', '/api/auth/reset', { token: link[1], password: 'newpassword9' })).status, 200);
+    assert.equal((await anon.call('POST', '/api/auth/reset', { token: link[1], password: 'again12345' })).status, 400, 'link works once');
+    assert.equal((await anon.call('POST', '/api/auth/login', { email: 'other@x.com', password: 'newpassword9' })).status, 200);
+
+    // ten wrong passwords lock that one email for a while, not everyone
+    for (let i = 0; i < 10; i++) await anon.call('POST', '/api/auth/login', { email: 'owner@x.com', password: 'wrong' });
+    assert.equal((await anon.call('POST', '/api/auth/login', { email: 'owner@x.com', password: 'password1' })).status, 429);
+    assert.equal((await anon.call('POST', '/api/auth/login', { email: 'other@x.com', password: 'newpassword9' })).status, 200);
+    // many sign-ups from one address still work
+    for (let i = 0; i < 40; i++) {
+      assert.equal((await client(base).call('POST', '/api/auth/signup', { email: `fan${i}@x.com`, password: 'password1' })).status, 201);
+    }
+  } finally {
+    console.log = origLog;
+    server.close();
+    delete process.env.OWNER_EMAIL; delete process.env.CONTACT_EMAIL;
+  }
+});

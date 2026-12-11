@@ -10,6 +10,7 @@ const $ = (sel, root = app) => root.querySelector(sel);
 const $$ = (sel, root = app) => [...root.querySelectorAll(sel)];
 
 let user = null;
+let siteConfig = { contactEmail: null, owner: false };
 let cal = null; // the open calendar: { calendar, year, events, themes: {month: theme}, notes: {month: text} }
 
 // ------------------------------------------------------------------ helpers
@@ -103,6 +104,8 @@ const routes = [
   [/^\/reset\/([\w-]+)$/, m => viewReset(m[1])],
   [/^\/calendars$/, () => needUser(viewCalendars)],
   [/^\/account$/, () => needUser(viewAccount)],
+  [/^\/privacy$/, () => viewPrivacy()],
+  [/^\/owner$/, () => needUser(viewOwner)],
   [/^\/c\/(\d+)(?:\/(\w+))?(?:\/(\d+))?$/, m => needUser(() => viewEditor(Number(m[1]), m[2] || 'events', Number(m[3]) || null))],
 ];
 
@@ -113,7 +116,7 @@ function needUser(fn) {
 
 function renderNav() {
   nav.innerHTML = user
-    ? `<a href="#/calendars">Calendars</a><a href="#/account">Account</a>`
+    ? `<a href="#/calendars">Calendars</a>${siteConfig.owner ? '<a href="#/owner">Owner</a>' : ''}<a href="#/account">Account</a>`
     : `<a href="#/login">Log in</a><a href="#/signup" class="btn btn-primary">Sign up free</a>`;
 }
 
@@ -184,6 +187,7 @@ function viewAuth(mode) {
         ${signup ? '<div class="hint">At least 8 characters.</div>' : ''}</div>
       <div class="error" id="err"></div>
       <button class="primary big" style="width:100%">${signup ? 'Create account' : 'Log in'}</button>
+      ${signup ? '<p class="small muted" style="margin:.75rem 0 0;text-align:center">By creating an account you agree to the <a href="#/privacy">Privacy Policy</a>.</p>' : ''}
     </form>
     <p class="auth-switch small">${signup
       ? 'Already have an account? <a href="#/login">Log in</a>'
@@ -194,6 +198,7 @@ function viewAuth(mode) {
     const body = Object.fromEntries(new FormData(e.target));
     try {
       ({ user } = await api.post(`/api/auth/${mode}`, body));
+      await loadConfig();
       go('#/calendars');
     } catch (err) { $('#err').textContent = err.message; }
   });
@@ -813,7 +818,7 @@ function viewAccount() {
     <div class="card"><h2>Delete account</h2><p class="small muted">Deletes your account and all of your calendars and events.</p>
       <button class="danger" id="delacct">Delete my account…</button></div>
   </div>`;
-  $('#logout').onclick = async () => { await api.post('/api/auth/logout'); user = null; cal = null; go('#/'); };
+  $('#logout').onclick = async () => { await api.post('/api/auth/logout'); user = null; cal = null; siteConfig.owner = false; go('#/'); };
   $('#pf').addEventListener('submit', async e => {
     e.preventDefault();
     try {
@@ -831,13 +836,122 @@ function viewAccount() {
   }));
 }
 
+
+// ------------------------------------------------------------------ privacy policy
+
+function viewPrivacy() {
+  const contact = siteConfig.contactEmail
+    ? `<a href="mailto:${esc(siteConfig.contactEmail)}">${esc(siteConfig.contactEmail)}</a>`
+    : 'the email address of the person who runs this site';
+  app.innerHTML = `
+  <article class="card prose" style="max-width:760px;margin:0 auto">
+    <h1>Privacy Policy</h1>
+    <p class="muted">Last updated: December 11, 2026</p>
+    <p>Family Calendar Maker is a small, free website for making printable family calendars. It's run by one person,
+      not a company. This page explains, in plain language, what information the site keeps and what happens to it.</p>
+
+    <h2>The short version</h2>
+    <ul>
+      <li>We only keep what you type in, so the site can show your calendars to you.</li>
+      <li>Only you can see your calendars.</li>
+      <li>No ads, no tracking, and we never sell or share your information.</li>
+      <li>You can delete your account, and everything in it, at any time.</li>
+    </ul>
+
+    <h2>What we keep</h2>
+    <ul>
+      <li><strong>Your account:</strong> your email address, your name if you give one, and your password. Passwords are
+        scrambled (hashed) before they're saved, so nobody, including us, can read them.</li>
+      <li><strong>Your calendars:</strong> what you add to them, such as people's names, dates, birth or wedding years,
+        notes, holiday choices and themes.</li>
+      <li><strong>A sign-in cookie:</strong> one small cookie that keeps you logged in on your device. We don't use
+        cookies for tracking or advertising.</li>
+    </ul>
+    <p>When you import a spreadsheet, the site reads it to pull out your events and then discards the file. It isn't stored.</p>
+
+    <h2>What we don't do</h2>
+    <ul>
+      <li>We don't show ads or use advertising or tracking tools.</li>
+      <li>We don't sell, rent or trade your information.</li>
+      <li>We don't email you newsletters or marketing. The only email the site sends is a password-reset link, when you ask for one.</li>
+    </ul>
+
+    <h2>Who can see your information</h2>
+    <p>Your calendars are visible only to you when you're logged in. The person who runs the site can technically
+      reach the database that stores them, but will only look at it if it's needed to keep the site working or fix
+      a problem, or if the law requires it.</p>
+
+    <h2>Services that help run the site</h2>
+    <p>Your information is handled by these companies, only as needed to run the site:</p>
+    <ul>
+      <li><strong>Render</strong> runs the website (servers in the United States).</li>
+      <li><strong>Turso</strong> stores the database (servers in the United States).</li>
+      <li><strong>Brevo</strong> sends password-reset emails. It receives your email address and the reset link.</li>
+    </ul>
+
+    <h2>Other people's information</h2>
+    <p>Family calendars include other people's names and birthdays. Please only add information that the people
+      involved would be comfortable with, and remove anyone who asks you to.</p>
+
+    <h2>Keeping it or deleting it</h2>
+    <p>Your information stays until you delete it. You can delete a single calendar from its <em>Settings</em> tab,
+      or your whole account from the <em>Account</em> page, which removes your account and all of your calendars
+      straight away. Backup copies kept by our database provider are cleared within a few days.</p>
+    <p>You can also download your events at any time as a spreadsheet file (CSV) from a calendar's <em>Settings</em> tab.</p>
+
+    <h2>Security</h2>
+    <p>The site uses a secure (HTTPS) connection, passwords are scrambled before they're stored, and each account can
+      only reach its own calendars. No website can promise perfect security, so please use a password you don't use anywhere else.</p>
+
+    <h2>Children</h2>
+    <p>Accounts are meant for adults. Children under 13 shouldn't create an account. A parent can of course add a
+      child's birthday to the family calendar.</p>
+
+    <h2>Changes</h2>
+    <p>If this policy changes, the new version will be posted here with a new "last updated" date.</p>
+
+    <h2>Questions</h2>
+    <p>If you have questions, or want help removing your information, contact ${contact}.</p>
+  </article>`;
+}
+
+// ------------------------------------------------------------------ owner page (numbers only)
+
+async function viewOwner() {
+  let stats;
+  try { stats = await api.get('/api/owner/stats'); } catch {
+    app.innerHTML = '<div class="card empty"><h2>Page not found</h2><a href="#/calendars" class="btn">Back to my calendars</a></div>';
+    return;
+  }
+  const max = Math.max(1, ...stats.byDay.map(d => d.n));
+  const tile = (n, label) => `<div class="card stat"><div class="stat-n">${n.toLocaleString()}</div><div class="muted small">${label}</div></div>`;
+  app.innerHTML = `
+  <div class="page-head"><h1>Owner</h1><span class="muted small">Totals only. No one's personal details are shown here.</span></div>
+  <div class="stats">
+    ${tile(stats.users, 'accounts')}${tile(stats.users7, 'new in the last 7 days')}${tile(stats.users30, 'new in the last 30 days')}
+    ${tile(stats.calendars, 'calendars')}${tile(stats.events, 'events entered')}${tile(stats.active7, 'calendars edited this week')}
+  </div>
+  <div class="card" style="margin-top:1rem"><h2>New accounts per day (last 30 days)</h2>
+    ${stats.byDay.length ? `<div class="bars">${stats.byDay.map(d => `<div class="bar-row"><span class="small">${esc(d.day)}</span>
+      <span class="bar" style="width:${(d.n / max) * 100}%"></span><span class="small">${d.n}</span></div>`).join('')}</div>`
+      : '<p class="muted">No new accounts in the last 30 days.</p>'}
+  </div>`;
+}
+
 // ------------------------------------------------------------------ start
 
 window.addEventListener('hashchange', render);
 window.addEventListener('resize', debounce(() => {
   if (/^#\/c\/\d+\/(themes|print)/.test(location.hash) || location.hash === '' || location.hash === '#/') render();
 }, 300));
+async function loadConfig() {
+  try { siteConfig = await api.get('/api/config'); } catch { /* keep defaults */ }
+  const link = document.getElementById('contact-link');
+  if (link && siteConfig.contactEmail) { link.href = `mailto:${siteConfig.contactEmail}`; link.hidden = false; }
+}
+
 (async () => {
   try { ({ user } = await api.get('/api/auth/me')); } catch { user = null; }
+  await loadConfig();
   render();
 })();

@@ -5,6 +5,7 @@ import express from 'express';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
 import path from 'node:path';
+import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { openDb } from './src/db.js';
 import { authMiddleware, authRouter } from './src/auth.js';
@@ -43,6 +44,28 @@ export function createApp({ db, production = process.env.NODE_ENV === 'productio
   app.use('/api/auth', authRouter(db, { secureCookies: production }));
   app.use('/api/calendars', calendarRouter(db));
   app.get('/api/health', async (_req, res) => { await db.get('SELECT 1 AS ok'); res.json({ ok: true }); });
+
+  // Public settings the pages need (no secrets).
+  const isOwner = req => Boolean(req.user && process.env.OWNER_EMAIL
+    && req.user.email.toLowerCase() === process.env.OWNER_EMAIL.trim().toLowerCase());
+  app.get('/api/config', (req, res) => res.json({ contactEmail: process.env.CONTACT_EMAIL || null, owner: isOwner(req) }));
+
+  // Owner-only numbers: totals only, never anyone's details.
+  app.get('/api/owner/stats', async (req, res) => {
+    if (!isOwner(req)) return res.status(404).json({ error: 'Not found.' });
+    const one = sql => db.get(sql).then(r => r.n);
+    const [users, users7, users30, calendars, events, active7] = await Promise.all([
+      one('SELECT COUNT(*) AS n FROM users'),
+      one("SELECT COUNT(*) AS n FROM users WHERE created_at >= datetime('now', '-7 days')"),
+      one("SELECT COUNT(*) AS n FROM users WHERE created_at >= datetime('now', '-30 days')"),
+      one('SELECT COUNT(*) AS n FROM calendars'),
+      one('SELECT COUNT(*) AS n FROM events'),
+      one("SELECT COUNT(*) AS n FROM calendars WHERE updated_at >= datetime('now', '-7 days')"),
+    ]);
+    const byDay = await db.all(`SELECT date(created_at) AS day, COUNT(*) AS n FROM users
+      WHERE created_at >= datetime('now', '-30 days') GROUP BY day ORDER BY day`);
+    res.json({ users, users7, users30, calendars, events, active7, byDay });
+  });
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found.' }));
 
   // Fonts and icons never change, so browsers may keep them. Everything else is checked on every visit
@@ -52,14 +75,20 @@ export function createApp({ db, production = process.env.NODE_ENV === 'productio
       setHeaders: res => res.setHeader('Cache-Control', 'public, max-age=2592000'),
     }));
   }
+  // The main page has the site's own address filled into its link-preview tags.
+  const indexTemplate = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
+  const sendIndex = (req, res) => {
+    const base = (process.env.PUBLIC_URL || `${production ? 'https' : req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.type('html').send(indexTemplate.replaceAll('__BASE_URL__', base.replace(/[<>"]/g, '')));
+  };
+  app.get(['/', '/index.html'], sendIndex);
   app.use(express.static(path.join(root, 'public'), {
+    index: false,
     extensions: ['html'],
     setHeaders: res => res.setHeader('Cache-Control', 'no-cache'),
   }));
-  app.get('/{*splat}', (_req, res) => {
-    res.setHeader('Cache-Control', 'no-cache');
-    res.sendFile(path.join(root, 'public', 'index.html'));
-  });
+  app.get('/{*splat}', sendIndex);
 
   // eslint-disable-next-line no-unused-vars
   app.use((err, _req, res, _next) => {

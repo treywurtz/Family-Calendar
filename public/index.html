@@ -5,6 +5,20 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Family Calendar Maker</title>
   <meta name="description" content="Make printable family calendars with everyone's birthdays and anniversaries. Enter them once and they carry over every year.">
+  <!-- Link preview for X, Facebook, iMessage etc. __BASE_URL__ is filled in by the server. -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Family Calendar Maker">
+  <meta property="og:title" content="Family Calendar Maker: every birthday &amp; anniversary, ready to print">
+  <meta property="og:description" content="Add your family once. Each year the ages, anniversaries and holidays update themselves. Free, with a different theme every month. Print it or save it as a PDF.">
+  <meta property="og:url" content="__BASE_URL__/">
+  <meta property="og:image" content="__BASE_URL__/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Two printed family calendar pages, May and December, with birthdays and anniversaries">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Family Calendar Maker: every birthday &amp; anniversary, ready to print">
+  <meta name="twitter:description" content="Add your family once. Each year the ages, anniversaries and holidays update themselves. Print it or save it as a PDF.">
+  <meta name="twitter:image" content="__BASE_URL__/og-image.png">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <!-- Lets people pin the site to their iPhone/iPad Home Screen (Safari: Share → Add to Home Screen) -->
   <link rel="manifest" href="/manifest.webmanifest">
@@ -26,6 +40,10 @@
     <nav id="nav"></nav>
   </header>
   <main id="app" tabindex="-1"><p class="loading">Loading…</p></main>
+  <footer class="site-footer">
+    <span>Family Calendar Maker</span> · <a href="#/privacy">Privacy Policy</a>
+    <a id="contact-link" hidden> · Contact</a>
+  </footer>
   <div id="toast" role="status" aria-live="polite"></div>
   <div id="print-root" aria-hidden="true"></div>
 </body>

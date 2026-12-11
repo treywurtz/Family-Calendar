@@ -11,6 +11,16 @@ const COOKIE = 'fcm_session';
 const hash = t => crypto.createHash('sha256').update(t).digest('hex');
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+const escHtml = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+function resetEmailHtml(name, link) {
+  return `<div style="font-family:Arial,sans-serif;font-size:16px;line-height:1.5;color:#26262e;max-width:520px">
+  <p>Hi${name ? ` ${escHtml(name)}` : ''},</p>
+  <p>Someone asked to reset the password for your <strong>Family Calendar Maker</strong> account.</p>
+  <p><a href="${escHtml(link)}" style="display:inline-block;background:#2f6f4f;color:#fff;text-decoration:none;padding:12px 20px;border-radius:8px;font-weight:bold">Choose a new password</a></p>
+  <p style="font-size:14px;color:#6b6b76">This link works for one hour. If the button doesn't work, copy this address into your browser:<br>${escHtml(link)}</p>
+  <p style="font-size:14px;color:#6b6b76">If this wasn't you, you can ignore this email. Your password won't change.</p></div>`;
+}
+
 export function authMiddleware(db) {
   return async (req, _res, next) => {
     try {
@@ -45,8 +55,17 @@ export async function deleteUserData(db, userId) {
 
 export function authRouter(db, { secureCookies }) {
   const r = express.Router();
-  const limiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 30, standardHeaders: true, legacyHeaders: false,
-    message: { error: 'Too many attempts. Please wait a few minutes and try again.' } });
+  // Limits on repeated attempts. Most are counted per email address, not per network address:
+  // behind a hosting provider many visitors can share one address, and a busy launch day
+  // must never lock everyone out at once.
+  const msg = { error: 'Too many attempts. Please wait a few minutes and try again.' };
+  const opts = { standardHeaders: true, legacyHeaders: false, message: msg };
+  const byEmail = req => `email:${String(req.body?.email || '').trim().toLowerCase()}`;
+  const loginLimiter = rateLimit({ ...opts, windowMs: 15 * 60 * 1000, limit: 10, keyGenerator: byEmail });
+  const forgotLimiter = rateLimit({ ...opts, windowMs: 60 * 60 * 1000, limit: 5, keyGenerator: byEmail });
+  const accountLimiter = rateLimit({ ...opts, windowMs: 15 * 60 * 1000, limit: 10, keyGenerator: req => `user:${req.user?.id}` });
+  const signupLimiter = rateLimit({ ...opts, windowMs: 60 * 60 * 1000, limit: 300 }); // per network address, generous
+  const resetLimiter = rateLimit({ ...opts, windowMs: 15 * 60 * 1000, limit: 100 });
 
   async function startSession(res, userId) {
     const token = crypto.randomBytes(32).toString('base64url');
@@ -60,7 +79,7 @@ export function authRouter(db, { secureCookies }) {
 
   r.get('/me', (req, res) => res.json({ user: req.user }));
 
-  r.post('/signup', limiter, async (req, res) => {
+  r.post('/signup', signupLimiter, async (req, res) => {
     const email = String(req.body.email || '').trim();
     const name = String(req.body.name || '').trim().slice(0, 80);
     const password = String(req.body.password || '');
@@ -75,7 +94,7 @@ export function authRouter(db, { secureCookies }) {
     res.status(201).json({ user: { id, email, name } });
   });
 
-  r.post('/login', limiter, async (req, res) => {
+  r.post('/login', loginLimiter, async (req, res) => {
     const email = String(req.body.email || '').trim();
     const user = await db.get('SELECT * FROM users WHERE email = ?', [email]);
     const ok = user && await bcrypt.compare(String(req.body.password || ''), user.password_hash);
@@ -92,25 +111,33 @@ export function authRouter(db, { secureCookies }) {
   });
 
   // Always answers the same way, so the form can't be used to discover who has an account.
-  r.post('/forgot', limiter, async (req, res) => {
+  r.post('/forgot', forgotLimiter, async (req, res) => {
     const email = String(req.body.email || '').trim();
-    const user = await db.get('SELECT id, email FROM users WHERE email = ?', [email]);
+    const user = await db.get('SELECT id, email, name FROM users WHERE email = ?', [email]);
     if (user) {
       const token = crypto.randomBytes(32).toString('base64url');
       await db.run('INSERT INTO password_resets (token_hash, user_id, expires_at) VALUES (?,?,?)',
         [hash(token), user.id, Date.now() + 60 * 60 * 1000]);
-      const base = process.env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`;
+      const base = (process.env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
       const link = `${base}/#/reset/${token}`;
-      await sendMail({
-        to: user.email,
-        subject: 'Reset your Family Calendar Maker password',
-        text: `Someone asked to reset the password for this account.\n\nTo choose a new password, open this link within an hour:\n${link}\n\nIf this wasn't you, you can ignore this email.`,
-      });
+      try {
+        await sendMail({
+          to: user.email,
+          subject: 'Reset your Family Calendar Maker password',
+          text: `Hi${user.name ? ` ${user.name}` : ''},\n\nSomeone asked to reset the password for your Family Calendar Maker account.\n\n`
+            + `To choose a new password, open this link within the next hour:\n${link}\n\n`
+            + `If this wasn't you, you can ignore this email. Your password won't change.`,
+          html: resetEmailHtml(user.name, link),
+        });
+      } catch (err) {
+        // Don't tell the visitor (that would reveal the account exists); log it for the owner.
+        console.error('Password reset email failed:', err.message);
+      }
     }
     res.json({ ok: true });
   });
 
-  r.post('/reset', limiter, async (req, res) => {
+  r.post('/reset', resetLimiter, async (req, res) => {
     const token = String(req.body.token || '');
     const password = String(req.body.password || '');
     if (password.length < 8) return res.status(400).json({ error: 'Passwords need at least 8 characters.' });
@@ -126,7 +153,7 @@ export function authRouter(db, { secureCookies }) {
     res.json({ ok: true });
   });
 
-  r.post('/change-password', limiter, requireUser, async (req, res) => {
+  r.post('/change-password', requireUser, accountLimiter, async (req, res) => {
     const user = await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]);
     if (!await bcrypt.compare(String(req.body.current || ''), user.password_hash)) {
       return res.status(400).json({ error: 'Your current password isn\'t right.' });

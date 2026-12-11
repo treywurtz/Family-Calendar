@@ -64,8 +64,16 @@ Render's free computers wipe their own disk on every restart, which is why the d
 Free-plan notes: the site sleeps after 15 minutes without visitors and takes about a minute to wake.
 Render's $7/month plan removes that. Turso's free plan is far more than family calendars need.
 
-**Later:** set the `SMTP_*` variables from an email service so "Forgot password" emails are sent,
-and add a privacy policy page before inviting the public.
+**Email ("Forgot password"):** Render's free plan blocks normal (SMTP) email, so the site sends through
+**Brevo's** web API (free, 300 emails a day). In Brevo, verify a sender email address and create an API key,
+then set `BREVO_API_KEY`, `MAIL_FROM_EMAIL` (the verified sender) and optionally `MAIL_FROM_NAME` on Render.
+Without them, reset links are only written to the server log.
+
+**Other settings:** `CONTACT_EMAIL` is shown on the Privacy Policy page. `OWNER_EMAIL` gives that account an
+**Owner** page with sign-up totals (numbers only, nobody's details).
+
+**Keep it awake:** Turso's free plan may archive a database after 10 days without use. A free daily visit to
+`/api/health` (for example from cron-job.org) keeps both the site and the database active.
 
 **Backups:** Turso keeps recent restore points; you can also download events from each calendar
 as a CSV (Settings tab).
