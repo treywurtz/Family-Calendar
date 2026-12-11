@@ -356,6 +356,7 @@ function tabEvents(root) {
   const id = cal.calendar.id;
   let editing = null;
   let filter = '';
+  let monthFilter = 0; // 0 = all months
 
   root.innerHTML = `
   <div class="split">
@@ -390,6 +391,7 @@ function tabEvents(root) {
         <label class="btn" style="margin:0">Import… <input type="file" id="eimport" accept=".xlsx,.xlsm,.csv" hidden></label>
         <a class="btn" href="/api/calendars/${id}/export.csv">Export CSV</a>
       </div>
+      <div class="month-strip with-all" id="emonths" role="group" aria-label="Show one month"></div>
       <div id="elist"></div>
     </div>
   </div>`;
@@ -462,7 +464,16 @@ function tabEvents(root) {
     $('#ef', root).closest('.card').scrollIntoView({ behavior: 'smooth', block: 'start' }); f.n.focus({ preventScroll: true });
   };
 
+  function drawMonthButtons() {
+    const counts = Array(13).fill(0);
+    for (const e of cal.events) counts[e.month]++;
+    $('#emonths', root).innerHTML = `<button data-mf="0" class="${monthFilter === 0 ? 'active' : ''}">All<span class="count">${cal.events.length}</span></button>`
+      + MONTH_NAMES.map((m, i) => `<button data-mf="${i + 1}" class="${monthFilter === i + 1 ? 'active' : ''}${counts[i + 1] ? '' : ' none'}"
+        title="${m}: ${counts[i + 1]} event${counts[i + 1] === 1 ? '' : 's'}">${m.slice(0, 3)}<span class="count">${counts[i + 1]}</span></button>`).join('');
+  }
+
   function drawList() {
+    drawMonthButtons();
     const q = filter.toLowerCase();
     const shown = cal.events.filter(e => !q || `${e.name} ${e.event_type}`.toLowerCase().includes(q));
     $('#ecount', root).textContent = `${cal.events.length} event${cal.events.length === 1 ? '' : 's'}`;
@@ -472,6 +483,7 @@ function tabEvents(root) {
     }
     let html = '';
     for (let m = 1; m <= 12; m++) {
+      if (monthFilter && m !== monthFilter) continue;
       const evs = shown.filter(e => e.month === m).sort((a, b) => a.day - b.day || a.id - b.id);
       if (!evs.length) continue;
       html += `<div class="ev-month"><h3>${MONTH_NAMES[m - 1]}</h3><ul class="ev-list">${evs.map(e => {
@@ -482,7 +494,9 @@ function tabEvents(root) {
           <span class="ev-actions"><button class="link" data-edit="${e.id}">Edit</button><button class="link danger" data-del="${e.id}" aria-label="Delete ${esc(e.name)}">Delete</button></span></li>`;
       }).join('')}</ul></div>`;
     }
-    $('#elist', root).innerHTML = html || '<p class="muted">No events match your search.</p>';
+    $('#elist', root).innerHTML = html || (monthFilter && !q
+      ? `<p class="muted">No events in ${MONTH_NAMES[monthFilter - 1]} yet.</p>`
+      : '<p class="muted">No events match your search.</p>');
   }
 
   f.m.onchange = () => { fillDays(); updatePreview(); };
@@ -494,6 +508,14 @@ function tabEvents(root) {
   });
   $('#ecancel', root).onclick = resetForm;
   $('#esearch', root).oninput = e => { filter = e.target.value; drawList(); };
+  $('#emonths', root).addEventListener('click', e => {
+    const b = e.target.closest('[data-mf]');
+    if (!b) return;
+    monthFilter = Number(b.dataset.mf);
+    // Picking a month also sets the form's month, ready to add someone to it.
+    if (monthFilter && !editing) { f.m.value = monthFilter; fillDays(); updatePreview(); }
+    drawList();
+  });
   $('#ef', root).addEventListener('submit', async e => {
     e.preventDefault();
     const body = formEvent();
@@ -505,6 +527,7 @@ function tabEvents(root) {
       } else {
         const { event } = await api.post(`/api/calendars/${id}/events`, body);
         cal.events.push(event);
+        if (monthFilter) monthFilter = event.month; // show the month you just added to
         toast(`Added ${eventLabel(event, cal.year)}.`);
       }
       const keepMonth = f.m.value;
