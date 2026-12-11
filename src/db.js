@@ -73,6 +73,8 @@ const MIGRATIONS = [
       PRIMARY KEY (calendar_id, year, month)
     )`,
   ],
+  // 2 — "In loving memory": shows a halo next to the event
+  [`ALTER TABLE events ADD COLUMN in_memory INTEGER NOT NULL DEFAULT 0`],
 ];
 
 // Rows come back as plain objects; ids as ordinary numbers.

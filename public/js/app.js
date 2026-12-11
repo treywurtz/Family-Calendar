@@ -91,6 +91,32 @@ function buildPrintPages(months, data = cal) {
   return root;
 }
 
+// Phones print from the PDF's Share button, so they get "Download PDF" instead of "Print".
+const isPhone = () => matchMedia('(hover: none) and (pointer: coarse)').matches;
+
+let lastPdfUrl = null;
+/** Builds the PDF for these months; returns what's needed to open or share it. */
+async function createPdf(months, onProgress) {
+  const { makePdf } = await import('./pdf.js');
+  const blob = await makePdf({ months, data: cal, paperKey: cal.calendar.paper, onProgress });
+  const name = `${cal.calendar.title} ${cal.year}${months.length === 1 ? ` ${MONTH_NAMES[months[0] - 1]}` : ''}`
+    .replace(/[^\w .-]+/g, '').replace(/\s+/g, ' ').trim() || 'Family calendar';
+  if (lastPdfUrl) URL.revokeObjectURL(lastPdfUrl);
+  lastPdfUrl = URL.createObjectURL(blob);
+  const file = new File([blob], `${name}.pdf`, { type: 'application/pdf' });
+  return { blob, name, file, url: lastPdfUrl, canShare: !!navigator.canShare?.({ files: [file] }), pages: months.length };
+}
+/** The "Your PDF is ready" box: Open PDF, plus Share where the device supports it. */
+function pdfReadyHtml(pdf) {
+  return `<strong>Your PDF is ready</strong> <span class="muted small">(${pdf.pages} page${pdf.pages === 1 ? '' : 's'}, ${(pdf.blob.size / 1048576).toFixed(1)} MB)</span>
+    <div class="row" style="margin-top:.6rem"><a class="btn btn-primary" data-pdf-open href="${pdf.url}" download="${esc(pdf.file.name)}" target="_blank" rel="noopener">Open PDF</a>
+    ${pdf.canShare ? '<button data-pdf-share>Share, print or save…</button>' : ''}</div>
+    ${isPhone() ? '<p class="small muted" style="margin:.6rem 0 0">To print, tap <strong>Share</strong> and then <strong>Print</strong>.</p>' : ''}`;
+}
+function wirePdfReady(el, pdf) {
+  el.querySelector('[data-pdf-share]')?.addEventListener('click', () => navigator.share({ files: [pdf.file], title: pdf.name }).catch(() => {}));
+}
+
 // Everything here runs straight away, with no waiting: iPhones only open the print window
 // if it's asked for in the same moment as the tap. (Fonts are already loaded by now,
 // because the previews on screen use them.)
@@ -391,6 +417,7 @@ function tabEvents(root) {
         <div class="field"><label for="ey" id="eylabel">Year it started</label><input id="ey" type="number" min="1900" max="2200" placeholder="e.g. 2003">
           <div class="hint" id="eyhint">Birth year or wedding year. Used to show "21st Birthday". Leave blank to show no number.</div></div>
         <label class="check"><input type="checkbox" id="eh"> <span>Don't show the number (hide the age)</span></label>
+        <label class="check" style="margin-top:.4rem"><input type="checkbox" id="emem"> <span>In loving memory (adds a little <span class="halo" aria-hidden="true"></span>halo)</span></label>
         <label class="check" style="margin-top:.4rem"><input type="checkbox" id="eo"> <span>Only this year (a one-time event in ${cal.year})</span></label>
         <p class="small" style="margin:1rem 0 0">Shows as: <strong id="eprev">—</strong></p>
         <div class="error" id="eerr"></div>
@@ -411,7 +438,7 @@ function tabEvents(root) {
   </div>`;
 
   const f = {
-    m: $('#em', root), d: $('#ed', root), n: $('#en', root), sel: $('#etsel', root), t: $('#et', root), y: $('#ey', root), h: $('#eh', root), o: $('#eo', root),
+    m: $('#em', root), d: $('#ed', root), mem: $('#emem', root), n: $('#en', root), sel: $('#etsel', root), t: $('#et', root), y: $('#ey', root), h: $('#eh', root), o: $('#eo', root),
   };
   const fillDays = () => {
     const keep = Number(f.d.value) || 1;
@@ -435,7 +462,7 @@ function tabEvents(root) {
   };
   const formEvent = () => ({
     month: Number(f.m.value), day: Number(f.d.value), name: f.n.value.trim(), event_type: getType(),
-    year_started: f.y.value ? Number(f.y.value) : null, hide_number: f.h.checked ? 1 : 0,
+    year_started: f.y.value ? Number(f.y.value) : null, hide_number: f.h.checked ? 1 : 0, in_memory: f.mem.checked ? 1 : 0,
     only_year: f.o.checked && !isWedding({ event_type: getType() }) ? (editing?.only_year || cal.year) : null,
   });
   // When the event is a Wedding, the year means the wedding year and is required.
@@ -471,7 +498,7 @@ function tabEvents(root) {
   const startEdit = ev => {
     editing = ev;
     f.m.value = ev.month; fillDays(); f.d.value = ev.day; f.n.value = ev.name; setType(ev.event_type || '');
-    f.y.value = ev.year_started ?? ''; f.h.checked = !!ev.hide_number; f.o.checked = !!ev.only_year;
+    f.y.value = ev.year_started ?? ''; f.h.checked = !!ev.hide_number; f.o.checked = !!ev.only_year; f.mem.checked = !!ev.in_memory;
     syncWedding();
     $('#ftitle', root).textContent = 'Edit event'; $('#esave', root).textContent = 'Save changes';
     $('#ecancel', root).hidden = false; updatePreview(); drawList();
@@ -501,10 +528,10 @@ function tabEvents(root) {
       const evs = shown.filter(e => e.month === m).sort((a, b) => a.day - b.day || a.id - b.id);
       if (!evs.length) continue;
       html += `<div class="ev-month"><h3>${MONTH_NAMES[m - 1]}</h3><ul class="ev-list">${evs.map(e => {
-        const meta = [isWedding(e) ? `wedding ${e.year_started}` : e.year_started ? `since ${e.year_started}` : 'no number', e.hide_number ? 'number hidden' : '',
+        const meta = [isWedding(e) ? `wedding ${e.year_started}` : e.year_started ? `since ${e.year_started}` : 'no number', e.hide_number ? 'number hidden' : '', e.in_memory ? 'in loving memory' : '',
           e.only_year ? `only in ${e.only_year}` : ''].filter(Boolean).join(' · ');
         return `<li class="${editing?.id === e.id ? 'editing' : ''}"><span class="ev-day">${e.day}</span>
-          <span class="ev-text">${esc(eventLabel(e, cal.year))}<div class="meta">${esc(meta)}</div></span>
+          <span class="ev-text">${e.in_memory ? '<span class="halo" aria-hidden="true"></span>' : ''}${esc(eventLabel(e, cal.year))}<div class="meta">${esc(meta)}</div></span>
           <span class="ev-actions"><button class="link" data-edit="${e.id}">Edit</button><button class="link danger" data-del="${e.id}" aria-label="Delete ${esc(e.name)}">Delete</button></span></li>`;
       }).join('')}</ul></div>`;
     }
@@ -514,7 +541,7 @@ function tabEvents(root) {
   }
 
   f.m.onchange = () => { fillDays(); updatePreview(); };
-  for (const el of [f.d, f.n, f.t, f.y, f.h, f.o]) el.addEventListener('input', updatePreview);
+  for (const el of [f.d, f.n, f.t, f.y, f.h, f.o, f.mem]) el.addEventListener('input', updatePreview);
   f.t.addEventListener('input', syncWedding);
   f.sel.addEventListener('change', () => {
     showCustom(); syncWedding(); updatePreview();
@@ -642,7 +669,7 @@ function tabThemes(root, startMonth) {
       <div class="sticky preview-col">
         <div class="toolbar"><strong>Preview</strong><span style="flex:1"></span>
           <button id="prevm" aria-label="Previous month">‹</button><button id="nextm" aria-label="Next month">›</button>
-          <button class="primary" id="printone">Print this month</button></div>
+          <button class="primary" id="printone">${isPhone() ? 'PDF of this month' : 'Print this month'}</button></div>
         <div class="preview-wrap" id="preview"></div>
       </div>
     </div>`;
@@ -684,7 +711,15 @@ function tabThemes(root, startMonth) {
       history.replaceState(null, '', `#/c/${id}/themes/${month}`);
       return draw();
     }
-    if (e.target.id === 'printone') return printMonths([month]);
+    if (e.target.id === 'printone') {
+      if (!isPhone()) return printMonths([month]);
+      const btn = e.target; btn.disabled = true; btn.textContent = 'Making PDF…';
+      try {
+        const pdf = await createPdf([month]);
+        dialog(`${pdfReadyHtml(pdf)}<div class="buttons"><button data-close="cancel">Close</button></div>`, d => wirePdfReady(d, pdf));
+      } catch (err) { fail(err); } finally { btn.disabled = false; btn.textContent = 'PDF of this month'; }
+      return;
+    }
     if (e.target.id === 'applyall') {
       const t = templateById(cal.themes[month].template_id);
       if (!await confirmBox(`Use <strong>${esc(t.name)}</strong> for all 12 months? This replaces the other months' themes.`, 'Use for every month')) return;
@@ -780,32 +815,21 @@ function tabPrint(root) {
 
   // Download PDF: makes the file here in the browser, then offers it to open, save or share.
   let making = false;
-  let lastUrl = null;
+  if (isPhone()) $('#pgo', root).hidden = true;
   $('#pdl', root).onclick = async () => {
     const months = [...picked].sort((a, b) => a - b);
     if (!months.length) return toast('Pick at least one month.', true);
     const btn = $('#pdl', root), ready = $('#pready', root);
     making = true; btn.disabled = true; ready.hidden = true;
     try {
-      const { makePdf } = await import('./pdf.js');
-      const blob = await makePdf({ months, data: cal, paperKey: cal.calendar.paper, onProgress: (done, total) => {
+      const pdf = await createPdf(months, (done, total) => {
         btn.textContent = done < total ? `Making PDF… ${done + 1} of ${total}` : 'Finishing…';
-      } });
-      const name = `${cal.calendar.title} ${cal.year}`.replace(/[^\w .-]+/g, '').replace(/\s+/g, ' ').trim() || 'Family calendar';
-      const fileName = `${name}.pdf`;
-      if (lastUrl) URL.revokeObjectURL(lastUrl);
-      lastUrl = URL.createObjectURL(blob);
-      const file = new File([blob], fileName, { type: 'application/pdf' });
-      const canShare = navigator.canShare?.({ files: [file] });
-      ready.innerHTML = `<strong>Your PDF is ready</strong> <span class="muted small">(${months.length} page${months.length === 1 ? '' : 's'}, ${(blob.size / 1048576).toFixed(1)} MB)</span>
-        <div class="row" style="margin-top:.6rem"><a class="btn btn-primary" id="popen" href="${lastUrl}" download="${esc(fileName)}" target="_blank" rel="noopener">Open PDF</a>
-        ${canShare ? '<button id="pshare">Share or save…</button>' : ''}</div>`;
+      });
+      ready.innerHTML = pdfReadyHtml(pdf);
+      wirePdfReady(ready, pdf);
       ready.hidden = false;
-      if (canShare) {
-        $('#pshare', root).onclick = () => navigator.share({ files: [file], title: name }).catch(() => {});
-      }
       // On a computer, start the download straight away as well.
-      if (!matchMedia('(hover: none) and (pointer: coarse)').matches) $('#popen', root).click();
+      if (!isPhone()) ready.querySelector('[data-pdf-open]').click();
       ready.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     } catch (err) {
       fail(err);

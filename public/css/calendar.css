@@ -83,6 +83,14 @@
   text-align: center; font-size: 11px; line-height: 1.18; overflow-wrap: anywhere;
 }
 .cal-item.holiday { color: var(--holiday); font-weight: 700; }
+/* "In loving memory": a small golden halo before the name */
+.halo {
+  display: inline-block; width: 1.3em; height: 0.5em; margin-right: 0.3em; vertical-align: 0.45em;
+  border: 0.15em solid #d4a72c; border-radius: 50%; box-sizing: border-box;
+}
+/* On the calendar itself the halo floats centred above the name */
+.cal-item .halo { display: block; margin: 0 auto 0.12em; }
+.cal-item.memory + .cal-item.memory { margin-top: 0.06in; } /* keep each halo with its own name */
 .cal-notes { grid-column: span 5; padding: 0.04in 0.08in; display: flex; flex-direction: column; overflow: hidden; }
 .cal-notes-label { font-size: 11.5px; font-weight: 700; flex: none; }
 .cal-notes-text { flex: 1; font-size: 11px; line-height: 1.25; white-space: pre-wrap; overflow-wrap: anywhere; padding-top: 0.02in; }

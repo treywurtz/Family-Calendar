@@ -25,6 +25,9 @@ one month per landscape page.
 "Sam and Jamie's Wedding"; every year after, it automatically becomes "1st Anniversary", "2nd Anniversary" and
 so on. It doesn't appear in years before the wedding. Weddings in an imported spreadsheet work the same way.
 
+**In loving memory:** ticking this on an event puts a small golden halo before the name, on screen, in print
+and in PDFs. The age keeps counting unless "Don't show the number" is ticked too.
+
 Feb 29 events show on Feb 28 in non-leap years. A one-time event (e.g. a reunion) can be limited to a single year.
 
 ## On phones and tablets

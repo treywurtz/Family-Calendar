@@ -45,6 +45,13 @@ test('accounts, calendars, privacy, import', async () => {
     const wed = await a.call('POST', `/api/calendars/${id}/events`, { month: 6, day: 27, name: "R and K's", event_type: 'wedding', year_started: 2027 });
     assert.equal(wed.body.event.event_type, 'Wedding');
 
+    // "in loving memory" is saved and kept when editing other details
+    const mem = await a.call('POST', `/api/calendars/${id}/events`, { month: 12, day: 9, name: "Grandpa Joe's", event_type: 'Birthday', year_started: 1938, in_memory: true });
+    assert.equal(mem.body.event.in_memory, 1);
+    const memEdit = await a.call('PATCH', `/api/calendars/${id}/events/${mem.body.event.id}`, { day: 10 });
+    assert.equal(memEdit.body.event.in_memory, 1);
+    await a.call('DELETE', `/api/calendars/${id}/events/${mem.body.event.id}`);
+
     // B cannot see or change A's calendar
     assert.equal((await b.call('GET', `/api/calendars/${id}`)).status, 404);
     assert.equal((await b.call('POST', `/api/calendars/${id}/events`, { month: 1, day: 1, name: 'hack' })).status, 404);

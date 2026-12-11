@@ -73,7 +73,7 @@ export async function parseCalendarWorkbook(buffer) {
 
 // ---------------------------------------------------------------- CSV
 
-export const CSV_HEADER = ['Month', 'Day', 'Year Started', 'Name', 'Event', 'Only In Year', 'Hide Number'];
+export const CSV_HEADER = ['Month', 'Day', 'Year Started', 'Name', 'Event', 'Only In Year', 'Hide Number', 'In Memory'];
 
 function parseCsv(text) {
   const rows = []; let row = []; let field = ''; let q = false;
@@ -102,7 +102,7 @@ export function parseEventsCsv(text) {
   const header = rows[0].map(h => h.trim().toLowerCase());
   const col = name => header.indexOf(name.toLowerCase());
   const iM = col('Month'), iD = col('Day'), iY = col('Year Started'), iN = col('Name'), iE = col('Event'),
-    iO = col('Only In Year'), iH = col('Hide Number');
+    iO = col('Only In Year'), iH = col('Hide Number'), iM2 = col('In Memory');
   if (iM < 0 || iD < 0 || iN < 0) throw new Error('The CSV needs at least Month, Day and Name columns.');
   const out = [];
   for (const r of rows.slice(1)) {
@@ -119,6 +119,7 @@ export function parseEventsCsv(text) {
       year_started: /^\d{4}$/.test(y) ? Number(y) : null,
       only_year: /^\d{4}$/.test(o) ? Number(o) : null,
       hide_number: iH >= 0 && /^(1|y|yes|true|x)$/i.test((r[iH] || '').trim()) ? 1 : 0,
+      in_memory: iM2 >= 0 && /^(1|y|yes|true|x)$/i.test((r[iM2] || '').trim()) ? 1 : 0,
     });
   }
   return out;
@@ -131,7 +132,7 @@ export function eventsToCsv(events) {
   };
   const lines = [CSV_HEADER.join(',')];
   for (const e of events) {
-    lines.push([e.month, e.day, e.year_started, e.name, e.event_type, e.only_year, e.hide_number ? 'yes' : '']
+    lines.push([e.month, e.day, e.year_started, e.name, e.event_type, e.only_year, e.hide_number ? 'yes' : '', e.in_memory ? 'yes' : '']
       .map(esc).join(','));
   }
   return lines.join('\r\n') + '\r\n';

@@ -162,14 +162,19 @@ export function weekdayHeaders(weekStart = 'sunday') {
   return weekStart === 'monday' ? [...DAY_NAMES.slice(1), DAY_NAMES[0]] : DAY_NAMES.slice();
 }
 
-/** Everything to print in one day cell: holidays first, then family events. */
+/**
+ * Everything to print in one day cell. People remembered with a halo come first, so their
+ * halo sits at the top of the box, clearly above their own name; then holidays, then
+ * everyone else.
+ */
 export function itemsForDate(cell, events, enabledHolidays) {
-  const items = holidaysOn(cell.year, cell.month, cell.day, enabledHolidays)
-    .map(h => ({ kind: 'holiday', text: h.name }));
+  const memorial = [], others = [];
   for (const ev of events) {
     if (eventFallsOn(ev, cell.year, cell.month, cell.day)) {
-      items.push({ kind: 'event', type: (ev.event_type || '').toLowerCase(), text: eventLabel(ev, cell.year) });
+      const item = { kind: 'event', type: (ev.event_type || '').toLowerCase(), text: eventLabel(ev, cell.year), memory: !!ev.in_memory };
+      (item.memory ? memorial : others).push(item);
     }
   }
-  return items;
+  const holidays = holidaysOn(cell.year, cell.month, cell.day, enabledHolidays).map(h => ({ kind: 'holiday', text: h.name }));
+  return [...memorial, ...holidays, ...others];
 }

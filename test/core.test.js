@@ -67,8 +67,8 @@ test('imports the original calendar workbook', async () => {
 });
 
 test('CSV round trip', () => {
-  const evs = [{ month: 3, day: 6, year_started: 1997, name: 'Leo, Jr\'s', event_type: 'Birthday', only_year: null, hide_number: 0 },
-    { month: 7, day: 4, year_started: null, name: 'Reunion "big"', event_type: '', only_year: 2027, hide_number: 1 }];
+  const evs = [{ month: 3, day: 6, year_started: 1997, name: 'Leo, Jr\'s', event_type: 'Birthday', only_year: null, hide_number: 0, in_memory: 0 },
+    { month: 7, day: 4, year_started: null, name: 'Reunion "big"', event_type: '', only_year: 2027, hide_number: 1, in_memory: 1 }];
   assert.deepEqual(parseEventsCsv(eventsToCsv(evs)), evs);
 });
 
@@ -90,3 +90,16 @@ test('a wedding turns into an anniversary the year after', () => {
   assert.equal(eventLabel({ ...w, event_type: 'Wedding Shower' }, 2029), "Sam and Jamie's 2nd Wedding Shower", 'only the exact word Wedding converts');
 });
 
+
+test('people remembered with a halo are listed first on their day', () => {
+  const evs = [
+    { month: 12, day: 9, name: "Leo's", event_type: 'Birthday', year_started: 2016 },
+    { month: 12, day: 9, name: "Grandpa Joe's", event_type: 'Birthday', year_started: 1938, in_memory: 1 },
+  ];
+  const items = itemsForDate({ year: 2027, month: 12, day: 9 }, evs, ['christmas']);
+  assert.deepEqual(items.map(i => i.text), ["Grandpa Joe's 89th Birthday", "Leo's 11th Birthday"]);
+  assert.equal(items[0].memory, true);
+  const withHoliday = itemsForDate({ year: 2027, month: 12, day: 25 },
+    [{ month: 12, day: 25, name: "Nan's", event_type: 'Birthday', in_memory: 1 }], ['christmas']);
+  assert.deepEqual(withHoliday.map(i => i.kind), ['event', 'holiday']);
+});

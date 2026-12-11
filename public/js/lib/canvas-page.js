@@ -168,20 +168,32 @@ export async function drawMonthPage(ctx, { year, month, calendar, events, theme,
     for (let tries = 0; tries < 30; tries++) {
       laid = items.map(it => {
         ctx.font = `${it.kind === 'holiday' ? 700 : 400} ${size}px ${BODY_FONT}`;
-        return { it, lines: wrapLines(ctx, it.text, boxW) };
+        const halo = it.memory ? size * 0.62 : 0; // height of the "in loving memory" halo above the name
+        return { it, halo, lines: wrapLines(ctx, it.text, boxW) };
       });
-      const total = laid.reduce((a, l) => a + l.lines.length * size * 1.18, 0) + (laid.length - 1) * 0.03 * u;
+      const total = laid.reduce((a, l, n) => a + l.halo + l.lines.length * size * 1.18 + (n && l.halo ? 0.06 * u : 0), 0) + (laid.length - 1) * 0.03 * u;
       if (total <= boxH || size <= px(6)) break;
       size -= px(0.5);
     }
     const lh = size * 1.18;
-    const total = laid.reduce((a, l) => a + l.lines.length * lh, 0) + (laid.length - 1) * 0.03 * u;
+    const total = laid.reduce((a, l, n) => a + l.halo + l.lines.length * lh + (n && l.halo ? 0.06 * u : 0), 0) + (laid.length - 1) * 0.03 * u;
     let ty = boxTop + Math.max(0, (boxH - total) / 2);
     ctx.textAlign = 'center';
     ctx.globalAlpha = cell.inMonth ? 1 : 0.55;
-    for (const { it, lines } of laid) {
+    for (const { it, halo, lines } of laid) {
       ctx.font = `${it.kind === 'holiday' ? 700 : 400} ${size}px ${BODY_FONT}`;
       ctx.fillStyle = it.kind === 'holiday' ? c.holiday : c.ink;
+      if (halo && ty > boxTop + Math.max(0, (boxH - total) / 2) + 1) ty += 0.06 * u; // keep each halo with its own name
+      if (halo) {
+        // golden halo centred above the name (matches .cal-item .halo in calendar.css)
+        ctx.save();
+        ctx.strokeStyle = '#d4a72c'; ctx.lineWidth = size * 0.15;
+        ctx.beginPath();
+        ctx.ellipse(x + colW / 2, ty + size * 0.25, size * 0.575, size * 0.175, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+        ty += halo;
+      }
       for (const line of lines) { ctx.fillText(line, x + colW / 2, ty + lh * 0.78); ty += lh; }
       ty += 0.03 * u;
     }

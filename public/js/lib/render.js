@@ -104,7 +104,7 @@ export function renderMonthPage({ year, month, calendar, events, theme, notes = 
       const items = itemsForDate(cell, events, calendar.holidays);
       const cls = ['cal-day', cell.inMonth ? '' : 'other', w % 2 ? 'band' : ''].filter(Boolean).join(' ');
       cells += `<div class="${cls}"><div class="cal-num">${cell.day}</div><div class="cal-items">${items.map(it =>
-        `<div class="cal-item ${it.kind}${it.type ? ` t-${esc(it.type.replace(/[^a-z]/g, ''))}` : ''}">${esc(it.text)}</div>`).join('')}</div></div>`;
+        `<div class="cal-item ${it.kind}${it.memory ? ' memory' : ''}${it.type ? ` t-${esc(it.type.replace(/[^a-z]/g, ''))}` : ''}">${it.memory ? '<span class="halo" role="img" aria-label="In loving memory"></span>' : ''}${esc(it.text)}</div>`).join('')}</div></div>`;
     });
   });
   cells += `<div class="cal-notes band"><div class="cal-notes-label">Notes</div><div class="cal-notes-text">${esc(notes)}</div></div>`;

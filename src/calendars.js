@@ -23,6 +23,7 @@ function cleanEvent(body, existing = {}) {
     day: Number.parseInt(e.day, 10),
     year_started: intOrNull(e.year_started),
     hide_number: e.hide_number ? 1 : 0,
+    in_memory: e.in_memory ? 1 : 0,
     name: String(e.name || '').trim().slice(0, 120),
     event_type: String(e.event_type || '').trim().slice(0, 80),
     only_year: intOrNull(e.only_year),
@@ -52,9 +53,9 @@ export function calendarRouter(db) {
   const touch = id => db.run("UPDATE calendars SET updated_at = datetime('now') WHERE id = ?", [id]);
   const shape = cal => ({ ...cal, holidays: JSON.parse(cal.holidays) });
 
-  const INSERT_EVENT = `INSERT INTO events (calendar_id, month, day, year_started, hide_number, name, event_type, only_year)
-    VALUES (?,?,?,?,?,?,?,?)`;
-  const eventArgs = (calId, e) => [calId, e.month, e.day, e.year_started, e.hide_number, e.name, e.event_type, e.only_year];
+  const INSERT_EVENT = `INSERT INTO events (calendar_id, month, day, year_started, hide_number, name, event_type, only_year, in_memory)
+    VALUES (?,?,?,?,?,?,?,?,?)`;
+  const eventArgs = (calId, e) => [calId, e.month, e.day, e.year_started, e.hide_number, e.name, e.event_type, e.only_year, e.in_memory];
   const SET_THEME = `INSERT INTO month_themes (calendar_id, month, template_id) VALUES (?,?,?)
     ON CONFLICT(calendar_id, month) DO UPDATE SET template_id = excluded.template_id`;
 
@@ -126,8 +127,8 @@ export function calendarRouter(db) {
     const id = await db.tx(async t => {
       const newId = await createCalendar(t, req.user.id, { title: `${cal.title} (copy)`, year: cal.year,
         week_start: cal.week_start, holidays: JSON.parse(cal.holidays), paper: cal.paper });
-      await t.run(`INSERT INTO events (calendar_id, month, day, year_started, hide_number, name, event_type, only_year)
-        SELECT ?, month, day, year_started, hide_number, name, event_type, only_year FROM events WHERE calendar_id = ?`, [newId, cal.id]);
+      await t.run(`INSERT INTO events (calendar_id, month, day, year_started, hide_number, name, event_type, only_year, in_memory)
+        SELECT ?, month, day, year_started, hide_number, name, event_type, only_year, in_memory FROM events WHERE calendar_id = ?`, [newId, cal.id]);
       await t.run(`UPDATE month_themes SET template_id = (SELECT o.template_id FROM month_themes o
         WHERE o.calendar_id = ? AND o.month = month_themes.month) WHERE calendar_id = ?`, [cal.id, newId]);
       await t.run(`INSERT INTO month_notes (calendar_id, year, month, text)
@@ -152,7 +153,7 @@ export function calendarRouter(db) {
     if (!existing) throw new HttpError(404, 'Event not found.');
     const ev = cleanEvent(req.body, existing);
     await db.run(`UPDATE events SET month = ?, day = ?, year_started = ?, hide_number = ?, name = ?, event_type = ?,
-      only_year = ? WHERE id = ?`, [ev.month, ev.day, ev.year_started, ev.hide_number, ev.name, ev.event_type, ev.only_year, existing.id]);
+      only_year = ?, in_memory = ? WHERE id = ?`, [ev.month, ev.day, ev.year_started, ev.hide_number, ev.name, ev.event_type, ev.only_year, ev.in_memory, existing.id]);
     await touch(cal.id);
     res.json({ event: await db.get('SELECT * FROM events WHERE id = ?', [existing.id]) });
   });
