@@ -67,6 +67,8 @@ export function requireUser(req, res, next) {
 export async function deleteUserData(db, userId) {
   const inCals = 'calendar_id IN (SELECT id FROM calendars WHERE user_id = ?)';
   await db.batch([
+    [`DELETE FROM calendar_members WHERE ${inCals} OR user_id = ?`, [userId, userId]],
+    [`DELETE FROM calendar_invites WHERE ${inCals} OR invited_by = ?`, [userId, userId]],
     [`DELETE FROM month_notes WHERE ${inCals}`, [userId]],
     [`DELETE FROM month_themes WHERE ${inCals}`, [userId]],
     [`DELETE FROM events WHERE ${inCals}`, [userId]],

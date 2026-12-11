@@ -7,6 +7,7 @@ import { DEFAULT_HOLIDAYS, isHolidayId, isWedding } from '../public/js/lib/calen
 import { TEMPLATE_IDS, defaultTemplateFor } from '../public/js/lib/themes.js';
 import { parseCalendarWorkbook, parseEventsCsv, eventsToCsv, validDay } from './import.js';
 import { buildIcs } from './ics.js';
+import { sharingRoutes } from './sharing.js';
 import crypto from 'node:crypto';
 
 // Only used for importing a spreadsheet or CSV; nothing uploaded is stored.
@@ -47,13 +48,27 @@ export function calendarRouter(db) {
   const r = express.Router();
   r.use(requireUser);
 
-  const own = async req => {
-    const cal = await db.get('SELECT * FROM calendars WHERE id = ? AND user_id = ?', [req.params.id, req.user.id]);
+  // Who may do what with a calendar: its owner can do anything; people it's shared with can
+  // edit ('editor') or only look and print ('viewer'). Everyone else gets "not found".
+  const RANK = { viewer: 1, editor: 2, owner: 3 };
+  const access = async (req, need = 'view') => {
+    const cal = await db.get(`SELECT c.*, CASE WHEN c.user_id = ? THEN 'owner' ELSE m.role END AS role
+      FROM calendars c LEFT JOIN calendar_members m ON m.calendar_id = c.id AND m.user_id = ?
+      WHERE c.id = ? AND (c.user_id = ? OR m.user_id IS NOT NULL)`, [req.user.id, req.user.id, req.params.id, req.user.id]);
     if (!cal) throw new HttpError(404, 'Calendar not found.');
+    const needed = need === 'view' ? 1 : need === 'edit' ? 2 : 3;
+    if (RANK[cal.role] < needed) {
+      throw new HttpError(403, need === 'owner' ? 'Only the calendar\'s owner can do that.' : 'You can look at this calendar but not change it.');
+    }
     return cal;
   };
   const touch = id => db.run("UPDATE calendars SET updated_at = datetime('now') WHERE id = ?", [id]);
-  const shape = cal => ({ ...cal, holidays: JSON.parse(cal.holidays) });
+  // Never send the phone-calendar link to people the calendar is only shared with.
+  const shape = cal => {
+    const out = { ...cal, holidays: JSON.parse(cal.holidays) };
+    if (cal.role && cal.role !== 'owner') delete out.feed_token;
+    return out;
+  };
 
   const INSERT_EVENT = `INSERT INTO events (calendar_id, month, day, year_started, hide_number, name, event_type, only_year, in_memory)
     VALUES (?,?,?,?,?,?,?,?,?)`;
@@ -72,8 +87,12 @@ export function calendarRouter(db) {
 
   // ---- calendars
   r.get('/', async (req, res) => {
-    const rows = await db.all(`SELECT c.*, (SELECT COUNT(*) FROM events e WHERE e.calendar_id = c.id) AS event_count
-      FROM calendars c WHERE user_id = ? ORDER BY updated_at DESC`, [req.user.id]);
+    const rows = await db.all(`SELECT c.*, (SELECT COUNT(*) FROM events e WHERE e.calendar_id = c.id) AS event_count,
+        CASE WHEN c.user_id = ? THEN 'owner' ELSE m.role END AS role, o.name AS owner_name, o.email AS owner_email
+      FROM calendars c JOIN users o ON o.id = c.user_id
+      LEFT JOIN calendar_members m ON m.calendar_id = c.id AND m.user_id = ?
+      WHERE c.user_id = ? OR m.user_id IS NOT NULL
+      ORDER BY (c.user_id = ?) DESC, c.updated_at DESC`, [req.user.id, req.user.id, req.user.id, req.user.id]);
     res.json({ calendars: rows.map(shape) });
   });
 
@@ -87,18 +106,20 @@ export function calendarRouter(db) {
   });
 
   r.get('/:id', async (req, res) => {
-    const cal = await own(req);
+    const cal = await access(req, 'view');
     const year = Number.parseInt(req.query.year, 10) || cal.year;
     const [events, themes, notes] = await Promise.all([
       db.all('SELECT * FROM events WHERE calendar_id = ? ORDER BY month, day, id', [cal.id]),
       db.all('SELECT * FROM month_themes WHERE calendar_id = ? ORDER BY month', [cal.id]),
       db.all('SELECT month, text FROM month_notes WHERE calendar_id = ? AND year = ?', [cal.id, year]),
     ]);
-    res.json({ calendar: shape(cal), year, events, themes, notes });
+    const owner = await db.get('SELECT name, email FROM users WHERE id = ?', [cal.user_id]);
+    res.json({ calendar: shape(cal), role: cal.role, owner: cal.role === 'owner' ? null : { name: owner.name, email: owner.email },
+      year, events, themes, notes });
   });
 
   r.patch('/:id', async (req, res) => {
-    const cal = await own(req);
+    const cal = await access(req, 'edit');
     const b = req.body;
     const next = {
       title: b.title !== undefined ? String(b.title).trim().slice(0, 100) || cal.title : cal.title,
@@ -112,24 +133,26 @@ export function calendarRouter(db) {
     if (!yearOk(next.year)) throw bad('Please choose a year between 1900 and 2200.');
     await db.run(`UPDATE calendars SET title = ?, year = ?, week_start = ?, paper = ?, holidays = ?, cover_template = ?,
       updated_at = datetime('now') WHERE id = ?`, [next.title, next.year, next.week_start, next.paper, next.holidays, next.cover_template, cal.id]);
-    res.json({ calendar: shape(await db.get('SELECT * FROM calendars WHERE id = ?', [cal.id])) });
+    res.json({ calendar: shape({ ...(await db.get('SELECT * FROM calendars WHERE id = ?', [cal.id])), role: cal.role }) });
   });
 
   r.delete('/:id', async (req, res) => {
-    const cal = await own(req);
+    const cal = await access(req, 'owner');
     await db.batch([
       ['DELETE FROM month_notes WHERE calendar_id = ?', [cal.id]],
       ['DELETE FROM month_themes WHERE calendar_id = ?', [cal.id]],
       ['DELETE FROM events WHERE calendar_id = ?', [cal.id]],
+      ['DELETE FROM calendar_members WHERE calendar_id = ?', [cal.id]],
+      ['DELETE FROM calendar_invites WHERE calendar_id = ?', [cal.id]],
       ['DELETE FROM calendars WHERE id = ?', [cal.id]],
     ]);
     res.json({ ok: true });
   });
 
   r.post('/:id/copy', async (req, res) => {
-    const cal = await own(req);
+    const cal = await access(req, 'view');
     const id = await db.tx(async t => {
-      const newId = await createCalendar(t, req.user.id, { title: `${cal.title} (copy)`, year: cal.year,
+      const newId = await createCalendar(t, req.user.id, { title: cal.role === 'owner' ? `${cal.title} (copy)` : cal.title, year: cal.year,
         week_start: cal.week_start, holidays: JSON.parse(cal.holidays), paper: cal.paper });
       await t.run('UPDATE calendars SET cover_template = ? WHERE id = ?', [cal.cover_template, newId]);
       await t.run(`INSERT INTO events (calendar_id, month, day, year_started, hide_number, name, event_type, only_year, in_memory)
@@ -145,7 +168,7 @@ export function calendarRouter(db) {
 
   // ---- events
   r.post('/:id/events', async (req, res) => {
-    const cal = await own(req);
+    const cal = await access(req, 'edit');
     const ev = cleanEvent(req.body);
     const { lastInsertRowid } = await db.run(INSERT_EVENT, eventArgs(cal.id, ev));
     await touch(cal.id);
@@ -153,7 +176,7 @@ export function calendarRouter(db) {
   });
 
   r.patch('/:id/events/:eventId', async (req, res) => {
-    const cal = await own(req);
+    const cal = await access(req, 'edit');
     const existing = await db.get('SELECT * FROM events WHERE id = ? AND calendar_id = ?', [req.params.eventId, cal.id]);
     if (!existing) throw new HttpError(404, 'Event not found.');
     const ev = cleanEvent(req.body, existing);
@@ -164,7 +187,7 @@ export function calendarRouter(db) {
   });
 
   r.delete('/:id/events/:eventId', async (req, res) => {
-    const cal = await own(req);
+    const cal = await access(req, 'edit');
     await db.run('DELETE FROM events WHERE id = ? AND calendar_id = ?', [req.params.eventId, cal.id]);
     await touch(cal.id);
     res.json({ ok: true });
@@ -172,7 +195,7 @@ export function calendarRouter(db) {
 
   // ---- themes & notes
   r.put('/:id/themes/:month', async (req, res) => {
-    const cal = await own(req);
+    const cal = await access(req, 'edit');
     const month = Number.parseInt(req.params.month, 10);
     if (!(month >= 1 && month <= 12)) throw bad('Unknown month.');
     if (!TEMPLATE_IDS.has(req.body.template_id)) throw bad('Unknown theme.');
@@ -182,7 +205,7 @@ export function calendarRouter(db) {
   });
 
   r.put('/:id/themes', async (req, res) => { // one theme for the whole year
-    const cal = await own(req);
+    const cal = await access(req, 'edit');
     if (!TEMPLATE_IDS.has(req.body.template_id)) throw bad('Unknown theme.');
     await db.batch(Array.from({ length: 12 }, (_, i) => [SET_THEME, [cal.id, i + 1, req.body.template_id]]));
     await touch(cal.id);
@@ -190,7 +213,7 @@ export function calendarRouter(db) {
   });
 
   r.put('/:id/notes/:year/:month', async (req, res) => {
-    const cal = await own(req);
+    const cal = await access(req, 'edit');
     const year = Number.parseInt(req.params.year, 10), month = Number.parseInt(req.params.month, 10);
     if (!yearOk(year) || !(month >= 1 && month <= 12)) throw bad('Unknown month.');
     const text = String(req.body.text || '').slice(0, 2000);
@@ -201,7 +224,7 @@ export function calendarRouter(db) {
 
   // ---- import / export
   r.post('/:id/import', upload.single('file'), async (req, res) => {
-    const cal = await own(req);
+    const cal = await access(req, 'edit');
     if (!req.file) throw bad('Please choose a file.');
     const name = req.file.originalname.toLowerCase();
     let parsed;
@@ -237,20 +260,22 @@ export function calendarRouter(db) {
     res.json({ added, skipped, invalid, holidays: parsed.holidays.length });
   });
 
+  sharingRoutes(r, db, access);
+
   // ---- phone calendars (.ics)
   r.post('/:id/feed', async (req, res) => { // make (or replace) the private subscription link
-    const cal = await own(req);
+    const cal = await access(req, 'owner');
     const token = crypto.randomBytes(24).toString('base64url');
     await db.run('UPDATE calendars SET feed_token = ? WHERE id = ?', [token, cal.id]);
     res.json({ feed_token: token });
   });
   r.delete('/:id/feed', async (req, res) => { // switch the link off
-    const cal = await own(req);
+    const cal = await access(req, 'owner');
     await db.run('UPDATE calendars SET feed_token = NULL WHERE id = ?', [cal.id]);
     res.json({ ok: true });
   });
   r.get('/:id/birthdays.ics', async (req, res) => { // one-time download: ten years from the calendar's year
-    const cal = await own(req);
+    const cal = await access(req, 'view');
     const events = await db.all('SELECT * FROM events WHERE calendar_id = ? ORDER BY month, day, id', [cal.id]);
     const from = Math.max(cal.year, new Date().getFullYear());
     res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
@@ -259,7 +284,7 @@ export function calendarRouter(db) {
   });
 
   r.get('/:id/export.csv', async (req, res) => {
-    const cal = await own(req);
+    const cal = await access(req, 'view');
     const events = await db.all('SELECT * FROM events WHERE calendar_id = ? ORDER BY month, day, id', [cal.id]);
     const filename = `${cal.title.replace(/[^\w -]+/g, '').trim() || 'calendar'} events.csv`;
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');

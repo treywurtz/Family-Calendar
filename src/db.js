@@ -79,6 +79,27 @@ const MIGRATIONS = [
   [`ALTER TABLE calendars ADD COLUMN feed_token TEXT`, `CREATE UNIQUE INDEX calendars_feed ON calendars(feed_token)`],
   // 4 — optional cover page (theme id; empty = no cover)
   [`ALTER TABLE calendars ADD COLUMN cover_template TEXT`],
+  // 5 — sharing a calendar with family: who has access, and invitations not yet accepted
+  [
+    `CREATE TABLE calendar_members (
+      calendar_id INTEGER NOT NULL REFERENCES calendars(id) ON DELETE CASCADE,
+      user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      role        TEXT NOT NULL CHECK (role IN ('editor','viewer')),
+      added_at    TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (calendar_id, user_id)
+    )`,
+    `CREATE INDEX calendar_members_user ON calendar_members(user_id)`,
+    `CREATE TABLE calendar_invites (
+      id          INTEGER PRIMARY KEY,
+      calendar_id INTEGER NOT NULL REFERENCES calendars(id) ON DELETE CASCADE,
+      email       TEXT NOT NULL COLLATE NOCASE,
+      role        TEXT NOT NULL CHECK (role IN ('editor','viewer')),
+      token_hash  TEXT NOT NULL UNIQUE,
+      invited_by  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      expires_at  INTEGER NOT NULL,
+      created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+    )`,
+  ],
 ];
 
 // Rows come back as plain objects; ids as ordinary numbers.

@@ -149,6 +149,7 @@ const routes = [
   [/^\/calendars$/, () => needUser(viewCalendars)],
   [/^\/account$/, () => needUser(viewAccount)],
   [/^\/privacy$/, () => viewPrivacy()],
+  [/^\/invite\/([\w-]+)$/, m => viewInvite(m[1])],
   [/^\/owner$/, () => needUser(viewOwner)],
   [/^\/c\/(\d+)(?:\/(\w+))?(?:\/(\d+))?$/, m => needUser(() => viewEditor(Number(m[1]), m[2] || 'events', Number(m[3]) || null))],
 ];
@@ -243,7 +244,8 @@ function viewAuth(mode) {
     try {
       ({ user } = await api.post(`/api/auth/${mode}`, body));
       await loadConfig();
-      go('#/calendars');
+      const pending = pendingInvite();
+      go(pending ? `#/invite/${pending}` : '#/calendars');
     } catch (err) { $('#err').textContent = err.message; }
   });
   $('#email').focus();
@@ -289,6 +291,7 @@ async function viewCalendars() {
   ${calendars.length ? `<div class="cal-cards">${calendars.map(c => `
     <div class="card cal-card">
       <h3>${esc(c.title)}</h3>
+      ${c.role === 'owner' ? '' : `<div class="shared-note">Shared by ${esc(c.owner_name || c.owner_email)} · you ${c.role === 'editor' ? 'can edit' : 'can view'}</div>`}
       <div class="muted small">${c.year} · ${c.event_count} event${c.event_count === 1 ? '' : 's'} · weeks start ${c.week_start === 'monday' ? 'Monday' : 'Sunday'}</div>
       <div class="actions">
         <a class="btn btn-primary" href="#/c/${c.id}/events">Open</a>
@@ -349,10 +352,14 @@ async function loadCalendar(id, year) {
   for (const t of data.themes) themes[t.month] = t;
   const notes = {};
   for (const n of data.notes) notes[n.month] = n.text;
-  cal = { calendar: data.calendar, year: data.year, events: data.events, themes, notes };
+  cal = { calendar: data.calendar, year: data.year, events: data.events, themes, notes, role: data.role, owner: data.owner };
 }
 
 const TABS = [['events', 'Events'], ['holidays', 'Holidays'], ['themes', 'Months & themes'], ['print', 'Print / PDF'], ['settings', 'Settings']];
+
+const canEdit = () => cal.role === 'owner' || cal.role === 'editor';
+const isOwner = () => cal.role === 'owner';
+const sharedBy = () => (cal.owner ? esc(cal.owner.name || cal.owner.email) : '');
 
 async function viewEditor(id, tab, month) {
   if (!cal || cal.calendar.id !== id) await loadCalendar(id);
@@ -360,7 +367,8 @@ async function viewEditor(id, tab, month) {
   app.innerHTML = `
   <div class="editor-head">
     <div><a href="#/calendars" class="small">‹ My calendars</a>
-      <div class="title-row"><h1>${esc(cal.calendar.title)}</h1><button class="link" id="rename" aria-label="Rename this calendar">✎ Rename</button></div></div>
+      <div class="title-row"><h1>${esc(cal.calendar.title)}</h1>${canEdit() ? '<button class="link" id="rename" aria-label="Rename this calendar">✎ Rename</button>' : ''}</div>
+      ${isOwner() ? '' : `<div class="shared-note">Shared with you by ${sharedBy()} · you ${cal.role === 'editor' ? 'can edit' : 'can view'}</div>`}</div>
     <div class="year-picker" title="Ages, anniversaries and holidays update for the year you choose">
       <button id="yprev" aria-label="Previous year">‹</button><strong id="ylabel">${cal.year}</strong><button id="ynext" aria-label="Next year">›</button>
     </div>
@@ -370,14 +378,15 @@ async function viewEditor(id, tab, month) {
   const changeYear = async delta => {
     try {
       const year = cal.year + delta;
-      await api.patch(`/api/calendars/${id}`, { year });
+      // Viewers just look at another year; for everyone else the calendar remembers it.
+      if (canEdit()) await api.patch(`/api/calendars/${id}`, { year });
       await loadCalendar(id, year);
       render();
     } catch (err) { fail(err); }
   };
   $('#yprev').onclick = () => changeYear(-1);
   $('#ynext').onclick = () => changeYear(1);
-  $('#rename').onclick = () => dialog(`<h2>Rename calendar</h2>
+  if (canEdit()) $('#rename').onclick = () => dialog(`<h2>Rename calendar</h2>
     <form id="rf"><div class="field"><label for="rt">Calendar name</label><input id="rt" maxlength="100" value="${esc(cal.calendar.title)}" required></div>
     <div class="error" id="rerr"></div>
     <div class="buttons"><button type="button" data-close="cancel">Cancel</button><button class="primary">Save</button></div></form>`, (d, done) => {
@@ -393,6 +402,7 @@ async function viewEditor(id, tab, month) {
     });
   });
   const views = { events: tabEvents, holidays: tabHolidays, themes: tabThemes, print: tabPrint, settings: tabSettings };
+  $('#tab').classList.toggle('view-only', !canEdit());
   await views[tab]($('#tab'), month);
 }
 
@@ -409,7 +419,7 @@ function tabEvents(root) {
 
   root.innerHTML = `
   <div class="split">
-    <div class="card sticky">
+    <div class="card sticky edit-only">
       <h2 id="ftitle">Add an event</h2>
       <form id="ef" autocomplete="off">
         <div class="row">
@@ -438,7 +448,7 @@ function tabEvents(root) {
         <input type="search" id="esearch" placeholder="Search names…" aria-label="Search events">
         <span class="muted small" id="ecount"></span>
         <span style="flex:1"></span>
-        <label class="btn" style="margin:0">Import… <input type="file" id="eimport" accept=".xlsx,.xlsm,.csv" hidden></label>
+        <label class="btn edit-only" style="margin:0">Import… <input type="file" id="eimport" accept=".xlsx,.xlsm,.csv" hidden></label>
         <a class="btn" href="/api/calendars/${id}/export.csv">Export CSV</a>
         <a class="btn" href="#/c/${id}/settings" title="Put these birthdays in your phone's calendar app">Add to phone calendar</a>
       </div>
@@ -542,7 +552,7 @@ function tabEvents(root) {
           e.only_year ? `only in ${e.only_year}` : ''].filter(Boolean).join(' · ');
         return `<li class="${editing?.id === e.id ? 'editing' : ''}"><span class="ev-day">${e.day}</span>
           <span class="ev-text">${e.in_memory ? '<span class="halo" aria-hidden="true"></span>' : ''}${esc(eventLabel(e, cal.year))}<div class="meta">${esc(meta)}</div></span>
-          <span class="ev-actions"><button class="link" data-edit="${e.id}">Edit</button><button class="link danger" data-del="${e.id}" aria-label="Delete ${esc(e.name)}">Delete</button></span></li>`;
+          <span class="ev-actions edit-only"><button class="link" data-edit="${e.id}">Edit</button><button class="link danger" data-del="${e.id}" aria-label="Delete ${esc(e.name)}">Delete</button></span></li>`;
       }).join('')}</ul></div>`;
     }
     $('#elist', root).innerHTML = html || (monthFilter && !q
@@ -625,7 +635,7 @@ function tabHolidays(root) {
   <div class="card">
     <h2>Holidays</h2>
     <p class="muted">Tick the holidays to show. Their dates are worked out for each year automatically, so Mother's Day, Easter and Thanksgiving always land on the right day.</p>
-    <div class="toolbar"><button id="hall">Select all</button><button id="hnone">Clear all</button><button id="hdef">Reset to defaults</button><span class="saved-flag" id="hsaved"></span></div>
+    <div class="toolbar edit-only"><button id="hall">Select all</button><button id="hnone">Clear all</button><button id="hdef">Reset to defaults</button><span class="saved-flag" id="hsaved"></span></div>
     <div class="hol-grid">${sorted.map(h => `<label><input type="checkbox" value="${h.id}" ${enabled.has(h.id) ? 'checked' : ''}> ${esc(h.name)}<span class="date">${fmt(h)}</span></label>`).join('')}</div>
     <p class="small muted" style="margin-top:1rem">Need a holiday that isn't listed? Add it on the Events tab with the Event box left blank.</p>
   </div>`;
@@ -637,7 +647,8 @@ function tabHolidays(root) {
       $('#hsaved', root).textContent = 'Saved';
     } catch (err) { fail(err); }
   }, 400);
-  root.addEventListener('change', save);
+  if (!canEdit()) $$('input[type=checkbox]', root).forEach(c => { c.disabled = true; });
+  else root.addEventListener('change', save);
   const setAll = fn => { $$('input[type=checkbox]', root).forEach(c => { c.checked = fn(c.value); }); save(); };
   $('#hall', root).onclick = () => setAll(() => true);
   $('#hnone', root).onclick = () => setAll(() => false);
@@ -660,7 +671,7 @@ function tabThemes(root, startMonth) {
     <div class="month-strip">${MONTH_NAMES.map((m, i) => `<button data-month="${i + 1}" class="${i + 1 === month ? 'active' : ''}">${m.slice(0, 3)}</button>`).join('')}</div>
     <div class="split themes-split">
       <div class="stack">
-        <div class="card">
+        <div class="card edit-only">
           <h2>${MONTH_NAMES[month - 1]} theme</h2>
           <h3 class="small muted">Made for ${MONTH_NAMES[month - 1]}</h3>
           <div class="tpl-grid">${tplButtons(suggested)}</div>
@@ -672,7 +683,7 @@ function tabThemes(root, startMonth) {
         </div>
         <div class="card">
           <h2>Notes for ${MONTH_NAMES[month - 1]} ${cal.year}</h2>
-          <textarea id="notes" maxlength="2000" placeholder="Printed in the Notes box at the bottom of the page">${esc(cal.notes[month] || '')}</textarea>
+          <textarea id="notes" maxlength="2000" ${canEdit() ? '' : 'readonly'} placeholder="${canEdit() ? 'Printed in the Notes box at the bottom of the page' : 'No notes for this month'}">${esc(cal.notes[month] || '')}</textarea>
           <div class="saved-flag" id="nsaved"></div>
         </div>
       </div>
@@ -763,7 +774,7 @@ function tabPrint(root) {
       <div class="field" style="flex:0 1 260px"><label for="paper">Paper size</label>
         <select id="paper">${Object.entries(PAPER).map(([k, p]) => `<option value="${k}" ${k === cal.calendar.paper ? 'selected' : ''}>${p.label}</option>`).join('')}</select></div>
       <div class="field" style="flex:0 0 auto"><button id="pall">Select all</button> <button id="pnone">Clear</button></div>
-      <div class="field cover-pick" style="flex:0 1 330px"><label class="check" style="margin:0"><input type="checkbox" id="pcover" ${cal.calendar.cover_template ? 'checked' : ''}>
+      <div class="field cover-pick edit-only" style="flex:0 1 330px"><label class="check" style="margin:0"><input type="checkbox" id="pcover" ${cal.calendar.cover_template ? 'checked' : ''}>
         <span>Cover page</span></label>
         <select id="pcovert" aria-label="Cover page theme" ${cal.calendar.cover_template ? '' : 'hidden'}>${TEMPLATES.map(t =>
           `<option value="${t.id}" ${t.id === (cal.calendar.cover_template || 'birthday-party') ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>
@@ -823,6 +834,7 @@ function tabPrint(root) {
       e.target.closest('.pick').classList.toggle('off', !e.target.checked); updateButton();
     }
     if (e.target.id === 'paper') {
+      if (!canEdit()) { cal.calendar.paper = e.target.value; drawGrid(); return; } // viewers: just for this printout
       try { cal.calendar = (await api.patch(`/api/calendars/${id}`, { paper: e.target.value })).calendar; drawGrid(); }
       catch (err) { fail(err); }
     }
@@ -873,7 +885,7 @@ function tabSettings(root) {
   const c = cal.calendar;
   root.innerHTML = `
   <div class="stack" style="max-width:640px">
-    <div class="card"><h2>Calendar settings</h2>
+    <div class="card edit-only"><h2>Calendar settings</h2>
       <form id="sf">
         <div class="field"><label for="st">Calendar name</label><input id="st" value="${esc(c.title)}"></div>
         <div class="row">
@@ -882,12 +894,18 @@ function tabSettings(root) {
         </div>
         <div class="row" style="margin-top:1rem"><button class="primary">Save</button></div>
       </form></div>
+    ${isOwner() ? `<div class="card" id="sharecard"><h2>Share with family</h2><div id="sharebox"><p class="muted">Loading…</p></div></div>` : ''}
     <div class="card" id="phonecal"><h2>Add to your phone's calendar</h2><div id="feedbox"></div></div>
-    <div class="card"><h2>Copy or back up</h2>
-      <p class="muted small">Make a copy to start a calendar for another part of the family, or download your events as a spreadsheet file (CSV) to keep a backup.</p>
-      <div class="row"><button id="scopy">Duplicate this calendar</button><a class="btn" href="/api/calendars/${c.id}/export.csv">Download events (CSV)</a></div></div>
-    <div class="card"><h2>Delete calendar</h2><p class="muted small">This removes the calendar, its events, themes and notes. It can't be undone.</p>
-      <button class="danger" id="sdel">Delete this calendar</button></div>
+    <div class="card"><h2>${isOwner() ? 'Copy or back up' : 'Make your own copy'}</h2>
+      <p class="muted small">${isOwner()
+        ? 'Make a copy to start a calendar for another part of the family, or download your events as a spreadsheet file (CSV) to keep a backup.'
+        : `Make a copy of this calendar that's yours to change. Changes ${sharedBy()} makes later won't appear in your copy.`}</p>
+      <div class="row"><button id="scopy">${isOwner() ? 'Duplicate this calendar' : 'Make my own copy'}</button><a class="btn" href="/api/calendars/${c.id}/export.csv">Download events (CSV)</a></div></div>
+    ${isOwner()
+      ? `<div class="card"><h2>Delete calendar</h2><p class="muted small">This removes the calendar, its events, themes and notes, for you and everyone you've shared it with. It can't be undone.</p>
+      <button class="danger" id="sdel">Delete this calendar</button></div>`
+      : `<div class="card"><h2>Leave this calendar</h2><p class="muted small">Removes it from your list. ${sharedBy()} would need to invite you again to get it back.</p>
+      <button class="danger" id="sleave">Leave this calendar</button></div>`}
   </div>`;
   $('#sf', root).addEventListener('submit', async e => {
     e.preventDefault();
@@ -900,6 +918,12 @@ function tabSettings(root) {
   function drawFeed() {
     const box = $('#feedbox', root), token = cal.calendar.feed_token;
     const download = `<a class="btn" href="/api/calendars/${c.id}/birthdays.ics">Download a calendar file</a>`;
+    if (!isOwner()) {
+      box.innerHTML = `<p class="muted small">Download everyone's birthdays and anniversaries as a file your phone or computer's calendar app
+        can open, with the right age each year. It's a one-time copy; only ${sharedBy()} can set up a link that updates by itself.</p>
+        <div class="row">${download}</div>`;
+      return;
+    }
     if (!token) {
       box.innerHTML = `<p class="muted small">Put everyone's birthdays and anniversaries in the calendar app on your phone or computer,
         with the right age each year. Holidays aren't included, since phones already have them.</p>
@@ -938,11 +962,81 @@ function tabSettings(root) {
     try { const { id } = await api.post(`/api/calendars/${c.id}/copy`); cal = null; toast('Copied. You\'re now editing the copy.'); go(`#/c/${id}/settings`); }
     catch (err) { fail(err); }
   };
-  $('#sdel', root).onclick = async () => {
+  $('#sleave', root)?.addEventListener('click', async () => {
+    if (!await confirmBox(`Leave <strong>${esc(c.title)}</strong>? It will disappear from your list.`, 'Leave', true)) return;
+    try { await api.del(`/api/calendars/${c.id}/members/me`); cal = null; toast('You left the calendar.'); go('#/calendars'); }
+    catch (err) { fail(err); }
+  });
+  if (isOwner()) drawSharing();
+
+  // ---- sharing (owner only)
+  async function drawSharing() {
+    const box = $('#sharebox', root);
+    let data;
+    try { data = await api.get(`/api/calendars/${c.id}/sharing`); } catch (err) { box.innerHTML = `<p class="error">${esc(err.message)}</p>`; return; }
+    const roleSelect = (name, role) => `<select data-${name} aria-label="What they can do">
+      <option value="editor" ${role === 'editor' ? 'selected' : ''}>Can edit</option><option value="viewer" ${role === 'viewer' ? 'selected' : ''}>Can view</option></select>`;
+    box.innerHTML = `<p class="muted small">Invite family by email. <strong>Can edit</strong> lets them add and change events, themes and notes.
+      <strong>Can view</strong> lets them look, print and download the PDF. Only you can share it or delete it.</p>
+      ${data.members.length ? `<h3 class="small muted">People with access</h3><ul class="member-list">${data.members.map(m => `<li>
+        <span class="who"><strong>${esc(m.name || m.email)}</strong>${m.name ? `<br><span class="muted small">${esc(m.email)}</span>` : ''}</span>
+        ${roleSelect(`role="${m.user_id}"`, m.role)}<button class="link danger" data-remove="${m.user_id}">Remove</button></li>`).join('')}</ul>` : ''}
+      ${data.invites.length ? `<h3 class="small muted">Invited, not joined yet</h3><ul class="member-list">${data.invites.map(i => `<li>
+        <span class="who">${esc(i.email)}<br><span class="muted small">${i.role === 'editor' ? 'Can edit' : 'Can view'}</span></span>
+        <button class="link" data-resend="${esc(i.email)}" data-resend-role="${i.role}">Send again</button>
+        <button class="link danger" data-cancel="${i.id}">Cancel</button></li>`).join('')}</ul>` : ''}
+      <form id="invf" class="row" autocomplete="off">
+        <div class="field" style="flex:2 1 220px"><label for="invemail">Their email</label><input id="invemail" type="email" required placeholder="dad@example.com"></div>
+        <div class="field" style="flex:0 0 auto"><label for="invrole">They</label>${roleSelect('x id="invrole"', 'editor')}</div>
+        <div class="field" style="flex:0 0 auto"><button class="primary">Send invite</button></div>
+      </form>
+      <div class="error" id="inverr"></div><div id="invdone"></div>`;
+    const showLink = (email, res) => {
+      $('#invdone', root).innerHTML = `<div class="pdf-ready">${res.emailed
+        ? `<strong>Invite sent to ${esc(email)}.</strong> If it doesn't arrive (check spam), copy the link and text it to them.`
+        : `<strong>The email to ${esc(email)} couldn't be sent.</strong> Copy the link and send it to them yourself.`}
+        <div class="row" style="margin-top:.5rem"><button id="invcopy">Copy invite link</button></div>
+        <p class="hint">The link works once, for 30 days. Anyone who opens it can join, so only send it to them.</p></div>`;
+      $('#invcopy', root).onclick = async () => {
+        try { await navigator.clipboard.writeText(res.link); toast('Link copied.'); } catch { prompt('Copy this link:', res.link); }
+      };
+    };
+    const invite = async (email, role) => {
+      $('#inverr', root).textContent = '';
+      try {
+        const res = await api.post(`/api/calendars/${c.id}/invites`, { email, role });
+        await drawSharing();
+        showLink(email, res);
+      } catch (err) { $('#inverr', root).textContent = err.message; }
+    };
+    $('#invf', root).addEventListener('submit', e => {
+      e.preventDefault();
+      invite($('#invemail', root).value.trim(), $('#invrole', root).value);
+    });
+    box.onchange = async e => {
+      const uid = e.target.dataset?.role;
+      if (!uid) return;
+      try { await api.patch(`/api/calendars/${c.id}/members/${uid}`, { role: e.target.value }); toast('Updated.'); }
+      catch (err) { fail(err); }
+    };
+    box.onclick = async e => {
+      const rem = e.target.closest('[data-remove]'), can = e.target.closest('[data-cancel]'), again = e.target.closest('[data-resend]');
+      if (rem) {
+        if (!await confirmBox('Remove this person? The calendar will disappear from their list.', 'Remove', true)) return;
+        try { await api.del(`/api/calendars/${c.id}/members/${rem.dataset.remove}`); drawSharing(); } catch (err) { fail(err); }
+      }
+      if (can) {
+        try { await api.del(`/api/calendars/${c.id}/invites/${can.dataset.cancel}`); drawSharing(); } catch (err) { fail(err); }
+      }
+      if (again) invite(again.dataset.resend, again.dataset.resendRole);
+    };
+  }
+
+  $('#sdel', root)?.addEventListener('click', async () => {
     if (!await confirmBox(`Delete <strong>${esc(c.title)}</strong> and everything in it?`, 'Delete calendar', true)) return;
     try { await api.del(`/api/calendars/${c.id}`); cal = null; toast('Calendar deleted.'); go('#/calendars'); }
     catch (err) { fail(err); }
-  };
+  });
 }
 
 // ------------------------------------------------------------------ account
@@ -962,7 +1056,7 @@ function viewAccount() {
       <div class="field"><label for="pc">Current password</label><input id="pc" type="password" autocomplete="current-password"></div>
       <div class="field"><label for="pn">New password</label><input id="pn" type="password" autocomplete="new-password" minlength="8"></div>
       <div class="error" id="perr"></div><button class="primary">Change password</button></form></div>
-    <div class="card"><h2>Delete account</h2><p class="small muted">Deletes your account and all of your calendars and events.</p>
+    <div class="card"><h2>Delete account</h2><p class="small muted">Deletes your account and all of your calendars and events, including for anyone you've shared them with.</p>
       <button class="danger" id="delacct">Delete my account…</button></div>
   </div>`;
   $('#logout').onclick = async () => { await api.post('/api/auth/logout'); user = null; cal = null; siteConfig.owner = false; go('#/'); };
@@ -995,6 +1089,46 @@ function viewAccount() {
 }
 
 
+// ------------------------------------------------------------------ invite links
+
+// Remember an invite while someone logs in or signs up, so they come back to it afterwards.
+function pendingInvite(token) {
+  try {
+    if (token === undefined) return sessionStorage.getItem('fcm_invite');
+    if (token) sessionStorage.setItem('fcm_invite', token); else sessionStorage.removeItem('fcm_invite');
+  } catch { /* private browsing: they'll just need to open the link again */ }
+  return null;
+}
+
+async function viewInvite(token) {
+  let inv;
+  try { inv = await api.get(`/api/invites/${token}`); } catch (err) {
+    pendingInvite(null);
+    app.innerHTML = `<div class="auth card"><h1>Invite link</h1><p>${esc(err.message)}</p><a class="btn" href="#/">Go to the home page</a></div>`;
+    return;
+  }
+  const what = inv.role === 'editor' ? 'see it and help keep it up to date' : 'see it, print it and save it as a PDF';
+  app.innerHTML = `<div class="auth card">
+    <h1>You're invited</h1>
+    <p><strong>${esc(inv.from)}</strong> shared <strong>${esc(inv.title)}</strong> with you. You'll be able to ${what}.</p>
+    ${user
+      ? `<p class="muted small">You're logged in as ${esc(user.email)}.</p><button class="primary big" id="accept" style="width:100%">Add it to my calendars</button>
+         <div class="error" id="aerr"></div>`
+      : `<p class="muted small">To open it, create a free account or log in.</p>
+         <div class="row"><a class="btn btn-primary big" href="#/signup">Create a free account</a><a class="btn big" href="#/login">Log in</a></div>`}
+  </div>`;
+  if (!user) { pendingInvite(token); return; }
+  $('#accept').onclick = async () => {
+    try {
+      const res = await api.post(`/api/invites/${token}/accept`);
+      pendingInvite(null);
+      cal = null;
+      toast(res.note || `${inv.title} has been added to your calendars.`);
+      go(`#/c/${res.calendarId}/events`);
+    } catch (err) { $('#aerr').textContent = err.message; }
+  };
+}
+
 // ------------------------------------------------------------------ privacy policy
 
 function viewPrivacy() {
@@ -1011,7 +1145,7 @@ function viewPrivacy() {
     <h2>The short version</h2>
     <ul>
       <li>We only keep what you type in, so the site can show your calendars to you.</li>
-      <li>Only you can see your calendars.</li>
+      <li>Only you can see your calendars, plus anyone you choose to share one with.</li>
       <li>No ads, no tracking, and we never sell or share your information.</li>
       <li>You can delete your account, and everything in it, at any time.</li>
     </ul>
@@ -1031,11 +1165,15 @@ function viewPrivacy() {
     <ul>
       <li>We don't show ads or use advertising or tracking tools.</li>
       <li>We don't sell, rent or trade your information.</li>
-      <li>We don't email you newsletters or marketing. The only email the site sends is a password-reset link, when you ask for one.</li>
+      <li>We don't email you newsletters or marketing. The site only sends emails you need: a password-reset link when you ask
+        for one, a heads-up if your account's email address is changed, and invitations when someone shares a calendar with you.</li>
     </ul>
 
     <h2>Who can see your information</h2>
-    <p>Your calendars are visible only to you when you're logged in. The person who runs the site can technically
+    <p>Your calendars are visible only to you when you're logged in, and to anyone you invite to share one. People you share
+      a calendar with can see everything in it, and if you let them edit, they can change it. When you invite someone, we email
+      them your name and the calendar's name. If you set up a link for your phone's calendar app, anyone who has that link can see
+      the birthdays and anniversaries in it, so only share it with family. The person who runs the site can technically
       reach the database that stores them, but will only look at it if it's needed to keep the site working or fix
       a problem, or if the law requires it.</p>
 
@@ -1044,7 +1182,7 @@ function viewPrivacy() {
     <ul>
       <li><strong>Render</strong> runs the website (servers in the United States).</li>
       <li><strong>Turso</strong> stores the database (servers in the United States).</li>
-      <li><strong>Brevo</strong> sends password-reset emails. It receives your email address and the reset link.</li>
+      <li><strong>Brevo</strong> sends the site's emails. It receives the recipient's email address and the message.</li>
     </ul>
 
     <h2>Other people's information</h2>
@@ -1054,7 +1192,7 @@ function viewPrivacy() {
     <h2>Keeping it or deleting it</h2>
     <p>Your information stays until you delete it. You can delete a single calendar from its <em>Settings</em> tab,
       or your whole account from the <em>Account</em> page, which removes your account and all of your calendars
-      straight away. Backup copies kept by our database provider are cleared within a few days.</p>
+      straight away, including for anyone you've shared them with. Backup copies kept by our database provider are cleared within a few days.</p>
     <p>You can also download your events at any time as a spreadsheet file (CSV) from a calendar's <em>Settings</em> tab.</p>
 
     <h2>Security</h2>
