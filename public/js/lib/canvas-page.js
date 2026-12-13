@@ -168,7 +168,7 @@ export async function drawMonthPage(ctx, { year, month, calendar, events, theme,
     ctx.fillStyle = cell.inMonth ? c.ink : '#a3a3ad';
     const numH = px(11.5) * 1.1;
     ctx.fillText(String(cell.day), x + padX, y + padTop + px(11.5) * 0.9);
-    const items = itemsForDate(cell, events, calendar.holidays);
+    const items = itemsForDate(cell, events, calendar.holidays, { hideNumbers: !!calendar.hide_numbers });
     if (!items.length) return;
     // fit the events into the space under the number, shrinking the text if needed
     const boxTop = y + padTop + numH, boxH = rowH - padTop - numH - padBottom, boxW = colW - 2 * padX;

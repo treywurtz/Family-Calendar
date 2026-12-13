@@ -102,6 +102,8 @@ const MIGRATIONS = [
   ],
   // 6 — small bits the server remembers, e.g. when the last backup email went out
   [`CREATE TABLE app_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)`],
+  // 7 — one switch to hide every age / anniversary number on a calendar
+  [`ALTER TABLE calendars ADD COLUMN hide_numbers INTEGER NOT NULL DEFAULT 0`],
 ];
 
 // Rows come back as plain objects; ids as ordinary numbers.

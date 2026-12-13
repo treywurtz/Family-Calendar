@@ -26,3 +26,11 @@ test('calendar file: right age each year, weddings, one-time and leap-day events
   assert.ok(raw.split('\r\n').every(l => Buffer.byteLength(l) <= 75), 'long lines are folded');
   assert.equal((ics.match(/BEGIN:VEVENT/g) || []).length, 3 + 3 + 1 + 3 + 3);
 });
+
+test('phone calendar follows "Hide all ages"', () => {
+  const ev = [{ month: 3, day: 4, name: "Sam's", event_type: 'Birthday', year_started: 1990 }];
+  const shown = buildIcs({ title: 'T' }, ev, { fromYear: 2027, toYear: 2027 });
+  const hidden = buildIcs({ title: 'T', hide_numbers: 1 }, ev, { fromYear: 2027, toYear: 2027 });
+  assert.match(shown, /SUMMARY:Sam's 37th Birthday/);
+  assert.match(hidden, /SUMMARY:Sam's Birthday/);
+});

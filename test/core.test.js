@@ -103,3 +103,14 @@ test('people remembered with a halo are listed first on their day', () => {
     [{ month: 12, day: 25, name: "Nan's", event_type: 'Birthday', in_memory: 1 }], ['christmas']);
   assert.deepEqual(withHoliday.map(i => i.kind), ['event', 'holiday']);
 });
+
+test('"Hide all ages" removes every number but keeps the event (weddings still say Anniversary)', async () => {
+  const { itemsForDate } = await import('../public/js/lib/calendar-core.js');
+  const events = [
+    { month: 3, day: 4, name: "Sam's", event_type: 'Birthday', year_started: 1990 },
+    { month: 3, day: 4, name: 'Ann and Bob\'s', event_type: 'Wedding', year_started: 2000 },
+  ];
+  const cell = { year: 2027, month: 3, day: 4 };
+  assert.deepEqual(itemsForDate(cell, events, []).map(i => i.text), ["Sam's 37th Birthday", "Ann and Bob's 27th Anniversary"]);
+  assert.deepEqual(itemsForDate(cell, events, [], { hideNumbers: true }).map(i => i.text), ["Sam's Birthday", "Ann and Bob's Anniversary"]);
+});

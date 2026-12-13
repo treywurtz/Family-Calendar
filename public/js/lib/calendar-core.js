@@ -170,11 +170,12 @@ export function weekdayHeaders(weekStart = 'sunday') {
  * halo sits at the top of the box, clearly above their own name; then holidays, then
  * everyone else.
  */
-export function itemsForDate(cell, events, enabledHolidays) {
+export function itemsForDate(cell, events, enabledHolidays, { hideNumbers = false } = {}) {
   const memorial = [], others = [];
   for (const ev of events) {
     if (eventFallsOn(ev, cell.year, cell.month, cell.day)) {
-      const item = { kind: 'event', type: (ev.event_type || '').toLowerCase(), text: eventLabel(ev, cell.year), memory: !!ev.in_memory };
+      const text = eventLabel(hideNumbers ? { ...ev, hide_number: 1 } : ev, cell.year);
+      const item = { kind: 'event', type: (ev.event_type || '').toLowerCase(), text, memory: !!ev.in_memory };
       (item.memory ? memorial : others).push(item);
     }
   }

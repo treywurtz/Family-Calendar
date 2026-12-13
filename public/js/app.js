@@ -474,6 +474,8 @@ function tabEvents(root) {
         <a class="btn" href="/api/calendars/${id}/export.csv">Export CSV</a>
         <a class="btn" href="#/c/${id}/settings" title="Put these birthdays in your phone's calendar app">Add to phone calendar</a>
       </div>
+      <label class="check hide-all" ${canEdit() ? '' : 'hidden'}><input type="checkbox" id="ehideall" ${cal.calendar.hide_numbers ? 'checked' : ''}>
+        <span><strong>Hide all ages</strong> <span class="muted small">(no numbers on any birthday or anniversary)</span></span></label>
       <div class="month-strip with-all" id="emonths" role="group" aria-label="Show one month"></div>
       <div id="elist"></div>
     </div>
@@ -517,16 +519,18 @@ function tabEvents(root) {
       ? 'It shows as the Wedding in this year, then 1st Anniversary, 2nd Anniversary… after that.'
       : 'Birth year or wedding year. Used to show "21st Birthday". Leave blank to show no number.';
   };
+  // What actually prints: the calendar-wide "Hide all ages" switch wins over each event's own setting.
+  const label = (ev, y) => eventLabel(cal.calendar.hide_numbers ? { ...ev, hide_number: 1 } : ev, y);
   const updatePreview = () => {
     const ev = formEvent();
     if (!ev.name) { $('#eprev', root).textContent = '—'; return; }
-    let text = eventLabel(ev, cal.year);
+    let text = label(ev, cal.year);
     if (isWedding(ev) && !ev.year_started) text += ' (add the wedding year so it becomes an anniversary afterward)';
     else if (isWedding(ev)) {
       const y = Math.max(cal.year, ev.year_started);
       text = ev.year_started > cal.year
-        ? `Not shown until ${ev.year_started}: ${eventLabel(ev, ev.year_started)}, then ${eventLabel(ev, ev.year_started + 1)}`
-        : y === ev.year_started ? `${text} (in ${y + 1}: ${eventLabel(ev, y + 1)})` : text;
+        ? `Not shown until ${ev.year_started}: ${label(ev, ev.year_started)}, then ${label(ev, ev.year_started + 1)}`
+        : y === ev.year_started ? `${text} (in ${y + 1}: ${label(ev, y + 1)})` : text;
     }
     $('#eprev', root).textContent = text;
   };
@@ -573,7 +577,7 @@ function tabEvents(root) {
         const meta = [isWedding(e) ? `wedding ${e.year_started}` : e.year_started ? `since ${e.year_started}` : 'no number', e.hide_number ? 'number hidden' : '', e.in_memory ? 'in loving memory' : '',
           e.only_year ? `only in ${e.only_year}` : ''].filter(Boolean).join(' · ');
         return `<li class="${editing?.id === e.id ? 'editing' : ''}"><span class="ev-day">${e.day}</span>
-          <span class="ev-text">${e.in_memory ? '<span class="halo" aria-hidden="true"></span>' : ''}${esc(eventLabel(e, cal.year))}<div class="meta">${esc(meta)}</div></span>
+          <span class="ev-text">${e.in_memory ? '<span class="halo" aria-hidden="true"></span>' : ''}${esc(label(e, cal.year))}<div class="meta">${esc(meta)}</div></span>
           <span class="ev-actions edit-only"><button class="link" data-edit="${e.id}">Edit</button><button class="link danger" data-del="${e.id}" aria-label="Delete ${esc(e.name)}">Delete</button></span></li>`;
       }).join('')}</ul></div>`;
     }
@@ -591,6 +595,13 @@ function tabEvents(root) {
   });
   $('#ecancel', root).onclick = resetForm;
   $('#esearch', root).oninput = e => { filter = e.target.value; drawList(); };
+  $('#ehideall', root).onchange = async e => {
+    try {
+      cal.calendar = (await api.patch(`/api/calendars/${id}`, { hide_numbers: e.target.checked })).calendar;
+      toast(e.target.checked ? 'Ages hidden on the whole calendar.' : 'Ages showing again.');
+      updatePreview(); drawList();
+    } catch (err) { e.target.checked = !e.target.checked; fail(err); }
+  };
   $('#emonths', root).addEventListener('click', e => {
     const b = e.target.closest('[data-mf]');
     if (!b) return;

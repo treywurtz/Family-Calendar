@@ -101,7 +101,7 @@ export function renderMonthPage({ year, month, calendar, events, theme, notes = 
   weeks.forEach((week, w) => {
     week.forEach((cell, i) => {
       if (w === 5 && i >= 2) return; // the notes box takes the rest of the last row
-      const items = itemsForDate(cell, events, calendar.holidays);
+      const items = itemsForDate(cell, events, calendar.holidays, { hideNumbers: !!calendar.hide_numbers });
       const cls = ['cal-day', cell.inMonth ? '' : 'other', w % 2 ? 'band' : ''].filter(Boolean).join(' ');
       cells += `<div class="${cls}"><div class="cal-num">${cell.day}</div><div class="cal-items">${items.map(it =>
         `<div class="cal-item ${it.kind}${it.memory ? ' memory' : ''}${it.type ? ` t-${esc(it.type.replace(/[^a-z]/g, ''))}` : ''}">${it.memory ? '<span class="halo" role="img" aria-label="In loving memory"></span>' : ''}${esc(it.text)}</div>`).join('')}</div></div>`;

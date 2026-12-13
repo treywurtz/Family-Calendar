@@ -42,7 +42,7 @@ export function buildIcs(calendar, events, { fromYear, toYear }) {
       if (!eventFallsOn(ev, y, ev.month, day)) continue;
       lines.push('BEGIN:VEVENT', `UID:fcm-${ev.id}-${y}@family-calendar-maker`, `DTSTAMP:${stamp}`,
         `DTSTART;VALUE=DATE:${ymd(y, ev.month, day)}`, `DTEND;VALUE=DATE:${nextDay(y, ev.month, day)}`,
-        `SUMMARY:${escText(eventLabel(ev, y))}`, 'TRANSP:TRANSPARENT');
+        `SUMMARY:${escText(eventLabel(calendar.hide_numbers ? { ...ev, hide_number: 1 } : ev, y))}`, 'TRANSP:TRANSPARENT');
       if (ev.in_memory) lines.push('DESCRIPTION:In loving memory');
       lines.push('END:VEVENT');
     }

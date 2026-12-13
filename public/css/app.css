@@ -198,6 +198,7 @@ dialog .buttons { display: flex; justify-content: flex-end; gap: .5rem; margin-t
 /* ---- footer, privacy page, owner page */
 .site-footer { text-align: center; color: var(--muted); font-size: .85rem; padding: 1.5rem 1rem calc(2rem + env(safe-area-inset-bottom)); }
 .site-footer a { color: var(--muted); }
+.hide-all { margin: .2rem 0 .8rem; }
 .share-site { text-align: center; margin-top: 1.5rem; }
 .share-site .link { font-size: 1rem; }
 .prose h2 { font-size: 1.15rem; margin-top: 1.6rem; }
