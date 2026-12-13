@@ -50,9 +50,14 @@ export function authMiddleware(db) {
     try {
       const token = req.cookies?.[COOKIE];
       req.user = token
-        ? (await db.get(`SELECT u.id, u.email, u.name FROM sessions s JOIN users u ON u.id = s.user_id
+        ? (await db.get(`SELECT u.id, u.email, u.name, u.last_seen_at FROM sessions s JOIN users u ON u.id = s.user_id
             WHERE s.token_hash = ? AND s.expires_at > ?`, [hash(token), Date.now()])) || null
         : null;
+      // Note the last visit, at most once an hour (shown on the Owner page's account list).
+      if (req.user && (!req.user.last_seen_at || Date.parse(req.user.last_seen_at + 'Z') < Date.now() - 3600000)) {
+        db.run("UPDATE users SET last_seen_at = datetime('now') WHERE id = ?", [req.user.id]).catch(() => {});
+      }
+      if (req.user) delete req.user.last_seen_at;
       next();
     } catch (err) { next(err); }
   };
@@ -61,6 +66,23 @@ export function authMiddleware(db) {
 export function requireUser(req, res, next) {
   if (!req.user) return res.status(401).json({ error: 'Please log in.' });
   next();
+}
+
+// ---- sign-up tickets: "this form was opened at time T", signed so it can't be faked.
+// The key changes whenever the server restarts; the page then just fetches a new ticket.
+const TICKET_KEY = crypto.randomBytes(32);
+const MIN_TICKET_AGE = Number(process.env.SIGNUP_MIN_SECONDS ?? 3) * 1000;
+const sign = t => crypto.createHmac('sha256', TICKET_KEY).update(String(t)).digest('base64url');
+export function makeSignupTicket(now = Date.now()) { return `${now}.${sign(now)}`; }
+export function checkSignupTicket(ticket, now = Date.now()) {
+  const [t, sig] = String(ticket || '').split('.');
+  if (!t || !sig || sig.length !== 43) return 'bad';
+  const a = Buffer.from(sig), b = Buffer.from(sign(t));
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return 'bad';
+  const age = now - Number(t);
+  if (age < MIN_TICKET_AGE) return 'fast';
+  if (age > 6 * 3600000) return 'bad';
+  return 'ok';
 }
 
 /** Removes a user and everything they own. */
@@ -105,6 +127,8 @@ export function authRouter(db, { secureCookies }) {
 
   r.get('/me', (req, res) => res.json({ user: req.user }));
 
+  r.get('/signup-ticket', (_req, res) => res.json({ ticket: makeSignupTicket() }));
+
   r.post('/signup', signupLimiter, async (req, res) => {
     const email = String(req.body.email || '').trim();
     const name = String(req.body.name || '').trim().slice(0, 80);
@@ -114,8 +138,15 @@ export function authRouter(db, { secureCookies }) {
     if (await db.get('SELECT 1 AS x FROM users WHERE email = ?', [email])) {
       return res.status(409).json({ error: 'An account with that email already exists. Try logging in.' });
     }
+    // Bot traps (people never notice them): a hidden box only robots fill in, and a ticket from
+    // the sign-up page that must be at least a few seconds old, so scripts can't sign up instantly.
+    if (String(req.body.website || '').trim()) return res.status(400).json({ error: 'Something went wrong. Please try again.' });
+    const ticket = process.env.SIGNUP_TICKETS === 'off' ? 'ok' : checkSignupTicket(req.body.ticket); // off only in tests
+    if (ticket !== 'ok') {
+      return res.status(400).json({ error: ticket === 'fast' ? 'One moment… please try again.' : 'Please reload the page and try again.', retry: ticket });
+    }
     const passwordHash = await bcrypt.hash(password, 12);
-    const { lastInsertRowid: id } = await db.run('INSERT INTO users (email, name, password_hash) VALUES (?,?,?)', [email, name, passwordHash]);
+    const { lastInsertRowid: id } = await db.run("INSERT INTO users (email, name, password_hash, last_seen_at) VALUES (?,?,?,datetime('now'))", [email, name, passwordHash]);
     await startSession(res, id);
     res.status(201).json({ user: { id, email, name } });
     notifyOwnerOfSignup(db, email, req).catch(err => console.error('Sign-up notice failed:', err.message));
@@ -127,6 +158,7 @@ export function authRouter(db, { secureCookies }) {
     const ok = user && await bcrypt.compare(String(req.body.password || ''), user.password_hash);
     if (!ok) return res.status(401).json({ error: 'That email and password don\'t match.' });
     await startSession(res, user.id);
+    db.run("UPDATE users SET last_seen_at = datetime('now') WHERE id = ?", [user.id]).catch(() => {});
     res.json({ user: { id: user.id, email: user.email, name: user.name } });
   });
 

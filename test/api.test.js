@@ -169,3 +169,61 @@ test('password reset, login limits, owner numbers', async () => {
     delete process.env.OWNER_EMAIL; delete process.env.CONTACT_EMAIL;
   }
 });
+
+test('sign-up robot traps and the owner account list', async () => {
+  const { makeSignupTicket, checkSignupTicket } = await import('../src/auth.js');
+  const t0 = 1_800_000_000_000;
+  const tk = makeSignupTicket(t0);
+  assert.equal(checkSignupTicket(tk, t0 + 500), 'fast');
+  assert.equal(checkSignupTicket(tk, t0 + 4000), 'ok');
+  assert.equal(checkSignupTicket(tk, t0 + 7 * 3600000), 'bad');
+  assert.equal(checkSignupTicket(tk.replace(/.$/, c => (c === 'A' ? 'B' : 'A')), t0 + 4000), 'bad');
+  assert.equal(checkSignupTicket(`${t0 - 10000}.${tk.split('.')[1]}`, t0 + 4000), 'bad', 'can\'t reuse a signature with another time');
+  assert.equal(checkSignupTicket(undefined), 'bad');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fcm-own-'));
+  const db = await openDb({ url: `file:${path.join(dir, 't.db')}` });
+  const saved = { owner: process.env.OWNER_EMAIL, tickets: process.env.SIGNUP_TICKETS };
+  process.env.OWNER_EMAIL = 'boss@x.com';
+  const server = createApp({ db }).listen(0);
+  await new Promise(r => server.once('listening', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const origLog = console.log; console.log = () => {};
+  try {
+    const mk = () => { let cookie = ''; return async (method, url, body) => {
+      const res = await fetch(base + url, { method, headers: { 'X-Requested-With': 'fetch', 'Content-Type': 'application/json', cookie }, body: body && JSON.stringify(body) });
+      const sc = res.headers.get('set-cookie'); if (sc) cookie = sc.split(';')[0];
+      return { status: res.status, body: await res.json().catch(() => null) };
+    }; };
+    const boss = mk(), bot = mk(), real = mk();
+    // the hidden box catches robots even with tickets off
+    assert.equal((await bot('POST', '/api/auth/signup', { email: 'bot@x.com', password: 'password1', website: 'http://spam' })).status, 400);
+    // with tickets on: none or too quick is refused
+    process.env.SIGNUP_TICKETS = 'on';
+    assert.equal((await bot('POST', '/api/auth/signup', { email: 'bot@x.com', password: 'password1' })).body.retry, 'bad');
+    const { ticket } = (await bot('GET', '/api/auth/signup-ticket')).body;
+    assert.equal((await bot('POST', '/api/auth/signup', { email: 'bot@x.com', password: 'password1', ticket })).body.retry, 'fast');
+    process.env.SIGNUP_TICKETS = 'off';
+
+    await boss('POST', '/api/auth/signup', { email: 'boss@x.com', password: 'password1', name: 'Boss' });
+    await real('POST', '/api/auth/signup', { email: 'real@x.com', password: 'password1', name: 'Real' });
+    await real('POST', '/api/calendars', { title: 'Mine', year: 2027 });
+    await bot('POST', '/api/auth/signup', { email: 'bot1@x.com', password: 'password1', name: 'xJqzPw' });
+
+    // only the owner sees the list, and others can't delete
+    assert.equal((await real('GET', '/api/owner/users')).status, 404);
+    assert.equal((await real('POST', '/api/owner/users/delete', { ids: [1] })).status, 404);
+    const { users } = (await boss('GET', '/api/owner/users')).body;
+    assert.deepEqual(users.map(u => [u.email, u.calendars]).sort(), [['boss@x.com', 0], ['bot1@x.com', 0], ['real@x.com', 1]]);
+    assert.ok(users.every(u => u.created_at && u.last_seen_at && !('password_hash' in u)));
+    const id = e => users.find(u => u.email === e).id;
+    // can't delete yourself; deleting the robot works
+    assert.equal((await boss('POST', '/api/owner/users/delete', { ids: [id('boss@x.com')] })).status, 400);
+    assert.equal((await boss('POST', '/api/owner/users/delete', { ids: [id('bot1@x.com')] })).body.deleted, 1);
+    assert.equal((await bot('GET', '/api/calendars')).status, 401, 'the robot is logged out');
+    assert.deepEqual((await boss('GET', '/api/owner/users')).body.users.map(u => u.email).sort(), ['boss@x.com', 'real@x.com']);
+  } finally {
+    console.log = origLog; server.close();
+    for (const [k, v] of [['OWNER_EMAIL', saved.owner], ['SIGNUP_TICKETS', saved.tickets]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  }
+});

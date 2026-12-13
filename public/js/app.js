@@ -233,6 +233,7 @@ function viewAuth(mode) {
       <div class="field"><label for="password">Password</label>
         <input id="password" name="password" type="password" autocomplete="${signup ? 'new-password' : 'current-password'}" required minlength="8">
         ${signup ? '<div class="hint">At least 8 characters.</div>' : ''}</div>
+      ${signup ? `<div class="hp" aria-hidden="true"><label for="website">Leave this empty</label><input id="website" name="website" tabindex="-1" autocomplete="off"></div>` : ''}
       <div class="error" id="err"></div>
       <button class="primary big" style="width:100%">${signup ? 'Create account' : 'Log in'}</button>
       ${signup ? '<p class="small muted" style="margin:.75rem 0 0;text-align:center">By creating an account you agree to the <a href="#/privacy">Privacy Policy</a>.</p>' : ''}
@@ -241,15 +242,33 @@ function viewAuth(mode) {
       ? 'Already have an account? <a href="#/login">Log in</a>'
       : 'New here? <a href="#/signup">Create an account</a> · <a href="#/forgot">Forgot password?</a>'}</p>
   </div>`;
+  // Sign-up needs a "ticket" from when this page opened (a simple robot check people never see).
+  let ticket = null, ticketAt = 0;
+  const getTicket = async () => { try { ({ ticket } = await api.get('/api/auth/signup-ticket')); ticketAt = Date.now(); } catch { /* the sign-up will say so */ } };
+  if (signup) getTicket();
   $('#f').addEventListener('submit', async e => {
     e.preventDefault();
     const body = Object.fromEntries(new FormData(e.target));
+    const btn = e.submitter || $('#f button');
+    btn.disabled = true;
     try {
-      ({ user } = await api.post(`/api/auth/${mode}`, body));
+      if (signup) {
+        if (!ticket) await getTicket();
+        const wait = 3200 - (Date.now() - ticketAt); // someone very quick (or using autofill) just waits a moment
+        if (wait > 0) await new Promise(r => setTimeout(r, wait));
+        body.ticket = ticket;
+        try { ({ user } = await api.post('/api/auth/signup', body)); }
+        catch (err) {
+          if (!err.data?.retry) throw err;
+          await getTicket(); await new Promise(r => setTimeout(r, 3200)); // the site restarted since the page opened
+          body.ticket = ticket;
+          ({ user } = await api.post('/api/auth/signup', body));
+        }
+      } else ({ user } = await api.post('/api/auth/login', body));
       await loadConfig();
       const pending = pendingInvite();
       go(pending ? `#/invite/${pending}` : '#/calendars');
-    } catch (err) { $('#err').textContent = err.message; }
+    } catch (err) { $('#err').textContent = err.message; btn.disabled = false; }
   });
   $('#email').focus();
 }
@@ -1285,7 +1304,9 @@ function viewPrivacy() {
     <p>Your calendars are visible only to you when you're logged in, and to anyone you invite to share one. People you share
       a calendar with can see everything in it, and if you let them edit, they can change it. When you invite someone, we email
       them your name and the calendar's name. If you set up a link for your phone's calendar app, anyone who has that link can see
-      the birthdays and anniversaries in it, so only share it with family. The person who runs the site can technically
+      the birthdays and anniversaries in it, so only share it with family. The person who runs the site can see the list of
+      accounts (each account's name, email address, when it was created and last used, and how many calendars and events it has),
+      so they can remove fake or robot accounts and keep the site running. They don't look inside your calendars, and they can technically
       reach the database that stores them, but will only look at it if it's needed to keep the site working or fix
       a problem, or if the law requires it. They may also keep private backup copies of the database, so calendars
       can be brought back if something goes wrong; backups are kept only as long as they're useful.</p>
@@ -1335,7 +1356,7 @@ async function viewOwner() {
   const max = Math.max(1, ...stats.byDay.map(d => d.n));
   const tile = (n, label) => `<div class="card stat"><div class="stat-n">${n.toLocaleString()}</div><div class="muted small">${label}</div></div>`;
   app.innerHTML = `
-  <div class="page-head"><h1>Owner</h1><span class="muted small">Totals only. No one's personal details are shown here.</span></div>
+  <div class="page-head"><h1>Owner</h1><span class="muted small">Only you can see this page.</span></div>
   <div class="stats">
     ${tile(stats.users, 'accounts')}${tile(stats.users7, 'new in the last 7 days')}${tile(stats.users30, 'new in the last 30 days')}
     ${tile(stats.calendars, 'calendars')}${tile(stats.events, 'events entered')}${tile(stats.active7, 'calendars edited this week')}
@@ -1352,7 +1373,68 @@ async function viewOwner() {
       ? 'Backup emails are <strong>off</strong>. To get one by email automatically, set <strong>BACKUP_EMAILS</strong> to <strong>weekly</strong> or <strong>monthly</strong> in Render → Environment.'
       : `Backup emails are <strong>on (${esc(stats.backups)})</strong>; they're sent to the owner email. To stop them, set <strong>BACKUP_EMAILS</strong> to <strong>off</strong> in Render → Environment.`}</p>
     <a class="btn btn-primary" href="/api/owner/backup" download>Download backup now</a>
-  </div>`;
+  </div>
+  <div class="card" style="margin-top:1rem" id="accounts"><h2>Accounts</h2><p class="muted">Loading…</p></div>`;
+  drawAccounts();
+}
+
+// The Owner page's account list, for spotting and removing robot sign-ups.
+async function drawAccounts() {
+  const box = $('#accounts');
+  let users;
+  try { ({ users } = await api.get('/api/owner/users')); } catch (err) { box.innerHTML = `<h2>Accounts</h2><p class="error">${esc(err.message)}</p>`; return; }
+  let show = 'all';
+  const when = s => {
+    if (!s) return '—';
+    const d = new Date(s.replace(' ', 'T') + 'Z');
+    return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  };
+  const idle = u => !u.calendars && !u.shared_with_them; // never made or joined a calendar
+  const draw = () => {
+    const list = users.filter(u => show === 'all' || (show === 'idle' && idle(u)) || (show === 'today' && Date.now() - Date.parse(u.created_at.replace(' ', 'T') + 'Z') < 86400000));
+    const idleCount = users.filter(idle).length;
+    box.innerHTML = `<h2>Accounts <span class="muted small">(${users.length})</span></h2>
+      <p class="small muted">Robots usually sign up and then do nothing: no calendar, no events, never back.
+        Odd names or email addresses are another clue. Deleting an account removes it and its calendars for good.</p>
+      <div class="toolbar acct-tools">
+        <div class="seg" role="group" aria-label="Show">
+          <button data-show="all" class="${show === 'all' ? 'active' : ''}">All</button>
+          <button data-show="today" class="${show === 'today' ? 'active' : ''}">Last 24 hours</button>
+          <button data-show="idle" class="${show === 'idle' ? 'active' : ''}">No calendar (${idleCount})</button>
+        </div>
+        <span style="flex:1"></span>
+        <button id="acsel">Select all shown</button>
+        <button class="danger" id="acdel" disabled>Delete selected</button>
+      </div>
+      <div class="acct-wrap"><table class="acct">
+        <thead><tr><th></th><th>Email / name</th><th>Signed up</th><th>Last visit</th><th>Calendars</th><th>Events</th></tr></thead>
+        <tbody>${list.map(u => `<tr class="${idle(u) ? 'idle' : ''}">
+          <td>${u.email.toLowerCase() === (user?.email || '').toLowerCase() ? '' : `<input type="checkbox" data-uid="${u.id}" aria-label="Select ${esc(u.email)}">`}</td>
+          <td><strong>${esc(u.email)}</strong>${u.name ? `<br><span class="muted small">${esc(u.name)}</span>` : ''}</td>
+          <td class="small" data-label="Signed up">${when(u.created_at)}</td><td class="small" data-label="Last visit">${when(u.last_seen_at)}</td>
+          <td data-label="Calendars">${u.calendars}${u.shared_with_them ? ` <span class="muted small">+${u.shared_with_them} shared</span>` : ''}</td><td data-label="Events">${u.events}</td></tr>`).join('')
+          || '<tr><td colspan="6" class="muted">No accounts here.</td></tr>'}</tbody></table></div>`;
+    const boxes = () => $$('[data-uid]', box);
+    const sync = () => {
+      const n = boxes().filter(b => b.checked).length;
+      $('#acdel', box).disabled = !n;
+      $('#acdel', box).textContent = n ? `Delete selected (${n})` : 'Delete selected';
+    };
+    box.onchange = sync;
+    $$('[data-show]', box).forEach(b => b.onclick = () => { show = b.dataset.show; draw(); });
+    $('#acsel', box).onclick = () => { const all = boxes(), on = !all.every(b => b.checked); all.forEach(b => b.checked = on); sync(); };
+    $('#acdel', box).onclick = async () => {
+      const ids = boxes().filter(b => b.checked).map(b => Number(b.dataset.uid));
+      if (!await confirmBox(`Delete <strong>${ids.length}</strong> account${ids.length === 1 ? '' : 's'} and everything in them? This can't be undone.`, 'Delete', true)) return;
+      try {
+        const { deleted } = await api.post('/api/owner/users/delete', { ids });
+        toast(`Deleted ${deleted} account${deleted === 1 ? '' : 's'}.`);
+        users = users.filter(u => !ids.includes(u.id));
+        draw();
+      } catch (err) { fail(err); }
+    };
+  };
+  draw();
 }
 
 // ------------------------------------------------------------------ start

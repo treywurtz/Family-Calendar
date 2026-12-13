@@ -8,7 +8,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { openDb } from './src/db.js';
-import { authMiddleware, authRouter } from './src/auth.js';
+import { authMiddleware, authRouter, deleteUserData } from './src/auth.js';
 import { calendarRouter, feedHandler } from './src/calendars.js';
 import { invitesRouter } from './src/sharing.js';
 import { keepEmailKeyActive } from './src/mailer.js';
@@ -76,6 +76,26 @@ export function createApp({ db, production = process.env.NODE_ENV === 'productio
       WHERE created_at >= datetime('now', '-30 days') GROUP BY day ORDER BY day`);
     const backups = String(process.env.BACKUP_EMAILS || 'off').trim().toLowerCase();
     res.json({ users, users7, users30, calendars, events, active7, byDay, backups: ['weekly', 'monthly'].includes(backups) ? backups : 'off' });
+  });
+  // Owner-only: every account, with the clues that tell a real person from a robot
+  // (did they make a calendar or add anything? have they come back?).
+  app.get('/api/owner/users', async (req, res) => {
+    if (!isOwner(req)) return res.status(404).json({ error: 'Not found.' });
+    const users = await db.all(`SELECT u.id, u.email, u.name, u.created_at, u.last_seen_at,
+        (SELECT COUNT(*) FROM calendars c WHERE c.user_id = u.id) AS calendars,
+        (SELECT COUNT(*) FROM events e JOIN calendars c ON c.id = e.calendar_id WHERE c.user_id = u.id) AS events,
+        (SELECT COUNT(*) FROM calendar_members m WHERE m.user_id = u.id) AS shared_with_them
+      FROM users u ORDER BY u.created_at DESC, u.id DESC LIMIT 2000`);
+    res.json({ users });
+  });
+  // Owner-only: remove accounts (e.g. robots). Never the owner's own account.
+  app.post('/api/owner/users/delete', async (req, res) => {
+    if (!isOwner(req)) return res.status(404).json({ error: 'Not found.' });
+    const ids = [...new Set((Array.isArray(req.body.ids) ? req.body.ids : []).map(Number))].filter(n => Number.isInteger(n) && n > 0 && n !== req.user.id);
+    if (!ids.length) return res.status(400).json({ error: 'Pick at least one account.' });
+    if (ids.length > 500) return res.status(400).json({ error: 'Delete at most 500 at a time.' });
+    for (const uid of ids) await deleteUserData(db, uid);
+    res.json({ deleted: ids.length });
   });
   // Owner-only: a copy of everything saved on the site, as a .zip.
   app.get('/api/owner/backup', async (req, res) => {

@@ -104,6 +104,8 @@ const MIGRATIONS = [
   [`CREATE TABLE app_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)`],
   // 7 — one switch to hide every age / anniversary number on a calendar
   [`ALTER TABLE calendars ADD COLUMN hide_numbers INTEGER NOT NULL DEFAULT 0`],
+  // 8 — when each person last used the site (for the Owner page's account list)
+  [`ALTER TABLE users ADD COLUMN last_seen_at TEXT`],
 ];
 
 // Rows come back as plain objects; ids as ordinary numbers.
