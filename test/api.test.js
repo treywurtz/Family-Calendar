@@ -227,3 +227,18 @@ test('sign-up robot traps and the owner account list', async () => {
     for (const [k, v] of [['OWNER_EMAIL', saved.owner], ['SIGNUP_TICKETS', saved.tickets]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   }
 });
+
+test('sign-up refuses test-only email addresses', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fcm-fake-'));
+  const db = await openDb({ url: `file:${path.join(dir, 't.db')}` });
+  const server = createApp({ db }).listen(0);
+  await new Promise(r => server.once('listening', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const origLog = console.log; console.log = () => {};
+  try {
+    const su = email => fetch(base + '/api/auth/signup', { method: 'POST', headers: { 'X-Requested-With': 'fetch', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password: 'password1' }) }).then(r => r.status);
+    for (const e of ['mass1179@test.com', 'a@example.com', 'a@EXAMPLE.org', 'a@foo.test', 'a@site.invalid']) assert.equal(await su(e), 400, e);
+    for (const e of ['a@gmail.com', 'a@contest.com', 'a@testing.com', 'a@test.co.uk']) assert.equal(await su(e), 201, e);
+  } finally { console.log = origLog; server.close(); }
+});

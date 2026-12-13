@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "test": "SIGNUP_TICKETS=off node --test test/*.test.js",
+    "test": "SIGNUP_TICKETS=off SIGNUP_PER_HOUR=1000 node --test test/*.test.js",
     "vendor": "cp node_modules/jspdf/dist/jspdf.umd.min.js public/vendor/"
   },
   "engines": {

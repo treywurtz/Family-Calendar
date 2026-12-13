@@ -10,6 +10,8 @@ const SESSION_DAYS = 60;
 const COOKIE = 'fcm_session';
 const hash = t => crypto.createHash('sha256').update(t).digest('hex');
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// Addresses that are only ever used for testing, never by real people.
+const FAKE_DOMAIN = /@(?:test\.com|example\.(?:com|org|net)|(?:[^@]+\.)?(?:test|example|invalid|localhost))$/i;
 
 const escHtml = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 function resetEmailHtml(name, link) {
@@ -112,7 +114,8 @@ export function authRouter(db, { secureCookies }) {
   const loginLimiter = rateLimit({ ...opts, windowMs: 15 * 60 * 1000, limit: 10, keyGenerator: byEmail });
   const forgotLimiter = rateLimit({ ...opts, windowMs: 60 * 60 * 1000, limit: 5, keyGenerator: byEmail });
   const accountLimiter = rateLimit({ ...opts, windowMs: 15 * 60 * 1000, limit: 10, keyGenerator: req => `user:${req.user?.id}` });
-  const signupLimiter = rateLimit({ ...opts, windowMs: 60 * 60 * 1000, limit: 300 }); // per network address, generous
+  // Per network address. A family on one Wi-Fi can still sign up together; a script can't make dozens.
+  const signupLimiter = rateLimit({ ...opts, windowMs: 60 * 60 * 1000, limit: Number(process.env.SIGNUP_PER_HOUR) || 30 });
   const resetLimiter = rateLimit({ ...opts, windowMs: 15 * 60 * 1000, limit: 100 });
 
   async function startSession(res, userId) {
@@ -133,7 +136,7 @@ export function authRouter(db, { secureCookies }) {
     const email = String(req.body.email || '').trim();
     const name = String(req.body.name || '').trim().slice(0, 80);
     const password = String(req.body.password || '');
-    if (!EMAIL_RE.test(email)) return res.status(400).json({ error: 'Please enter a valid email address.' });
+    if (!EMAIL_RE.test(email) || FAKE_DOMAIN.test(email)) return res.status(400).json({ error: 'Please enter a valid email address.' });
     if (password.length < 8) return res.status(400).json({ error: 'Passwords need at least 8 characters.' });
     if (await db.get('SELECT 1 AS x FROM users WHERE email = ?', [email])) {
       return res.status(409).json({ error: 'An account with that email already exists. Try logging in.' });
