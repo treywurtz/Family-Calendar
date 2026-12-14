@@ -97,6 +97,7 @@ export async function deleteUserData(db, userId) {
     [`DELETE FROM month_themes WHERE ${inCals}`, [userId]],
     [`DELETE FROM events WHERE ${inCals}`, [userId]],
     ['DELETE FROM calendars WHERE user_id = ?', [userId]],
+    ['DELETE FROM print_order_items WHERE order_id IN (SELECT id FROM print_orders WHERE user_id = ?)', [userId]],
     ['DELETE FROM print_orders WHERE user_id = ?', [userId]],
     ['DELETE FROM sessions WHERE user_id = ?', [userId]],
     ['DELETE FROM password_resets WHERE user_id = ?', [userId]],

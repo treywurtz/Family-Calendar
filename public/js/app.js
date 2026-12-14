@@ -310,22 +310,35 @@ function viewReset(token) {
 
 async function drawOrderCard(box, open = false) {
   const id = cal.calendar.id;
-  let mine = [];
-  try { ({ orders: mine } = await api.get(`/api/calendars/${id}/print-orders`)); } catch { /* fine: just no list */ }
+  let mine = [], myCals = [];
+  try { ({ orders: mine } = await api.get('/api/print-orders/mine')); } catch { /* fine: just no list */ }
+  if (open) { try { ({ calendars: myCals } = await api.get('/api/calendars')); } catch { myCals = [cal.calendar]; } }
   const words = { new: 'Received', printed: 'Printed, ready soon', delivered: 'Delivered', cancelled: 'Cancelled' };
   const day = s => new Date(s.replace(' ', 'T') + 'Z').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const money = n => `$${Number(n).toFixed(Number.isInteger(Number(n)) ? 0 : 2)}`;
+  const table = siteConfig.printShippingTable || [];
+  const estimate = copies => table.find(r => copies >= r.min && copies <= r.max)?.price ?? null;
   const testNote = siteConfig.printOrdersPublic ? '' : `<p class="owner-only-note small"><strong>Only you can see this.</strong>
     It stays hidden from everyone else until <strong>PRINT_ORDERS</strong> is set to <strong>on</strong> in Render → Environment.</p>`;
-  const coverLine = cal.calendar.cover_template ? 'a cover page and all 12 months' : 'all 12 months';
+  const calOptions = selected => myCals.map(c => `<option value="${c.id}" ${c.id === selected ? 'selected' : ''}>${esc(c.title)}${c.role && c.role !== 'owner' ? ' (shared)' : ''}</option>`).join('');
+  const itemRow = (calId, copies = 1) => `<div class="order-item-row">
+      <select class="oi-cal" aria-label="Calendar">${calOptions(calId)}</select>
+      <input class="oi-copies" type="number" min="1" max="50" value="${copies}" aria-label="Copies"> <span class="small muted">copies</span>
+      <button type="button" class="link danger oi-remove" aria-label="Remove this calendar">Remove</button></div>`;
   box.innerHTML = `
-    <div class="order-head"><div><h2>Order a printed copy</h2>
-      <p class="muted small">Get your ${cal.year} calendar printed for you (${coverLine}), without printing it yourself.
+    <div class="order-head"><div><h2>Order printed copies</h2>
+      <p class="muted small">Get your calendars printed for you, without printing them yourself. You can order several different
+        calendars at once (say, one for each side of the family).
         ${siteConfig.printPrice ? `<strong>${esc(siteConfig.printPrice)}.</strong>` : ''}
-        Mailed anywhere in the US${siteConfig.printShipping ? ` (${esc(siteConfig.printShipping)})` : ''}, or pick up / hand delivery nearby${siteConfig.printArea ? ` (${esc(siteConfig.printArea)})` : ''}.
+        Mailed anywhere in the US, or pick up / hand delivery nearby${siteConfig.printArea ? ` (${esc(siteConfig.printArea)})` : ''}.
         You'll be contacted about payment.</p></div>
-      ${open ? '' : '<button class="primary" id="oopen">Order a printed copy</button>'}</div>
+      ${open ? '' : '<button class="primary" id="oopen">Order printed copies</button>'}</div>
     ${testNote}
     ${open ? `<form id="of" class="order-form" novalidate>
+      <div class="field"><span class="label">Which calendars, and how many of each?</span>
+        <div id="oitems">${itemRow(id)}</div>
+        ${myCals.length > 1 ? '<button type="button" class="link" id="oadd">+ Add another calendar</button>' : ''}
+        <div class="hint">Each calendar is printed for <strong>${cal.year}</strong>${cal.calendar.cover_template ? '' : ''}, with its cover page if it has one.</div></div>
       <div class="field zip-field"><label for="ozip">Your ZIP code</label>
         <div class="row" style="align-items:center;gap:.6rem"><input id="ozip" inputmode="numeric" autocomplete="postal-code" maxlength="5" style="max-width:9rem" required>
         <span class="small" id="ozipmsg"></span></div>
@@ -333,80 +346,116 @@ async function drawOrderCard(box, open = false) {
       <div class="row">
         <div class="field" style="flex:2 1 200px"><label for="oname">Your name</label><input id="oname" autocomplete="name" value="${esc(user?.name || '')}" required></div>
         <div class="field" style="flex:1 1 140px"><label for="ophone">Phone</label><input id="ophone" type="tel" autocomplete="tel" placeholder="So we can reach you"></div>
-        <div class="field" style="flex:0 0 100px"><label for="ocopies">Copies</label><input id="ocopies" type="number" min="1" max="20" value="1"></div>
       </div>
       <div class="field"><label for="oemail">Email</label><input id="oemail" type="email" autocomplete="email" value="${esc(user?.email || '')}"></div>
-      <fieldset class="radios"><legend>How do you want to get it?</legend>
-        <label class="check"><input type="radio" name="ofull" value="ship" checked> <span>Mail it to me${siteConfig.printShipping ? ` <span class="muted small">(${esc(siteConfig.printShipping)})</span>` : ''}</span></label>
-        <label class="check local-opt"><input type="radio" name="ofull" value="pickup" disabled> <span>I'll pick it up</span></label>
-        <label class="check local-opt"><input type="radio" name="ofull" value="delivery" disabled> <span>Hand-deliver it</span></label></fieldset>
+      <fieldset class="radios"><legend>How do you want to get them?</legend>
+        <label class="check"><input type="radio" name="ofull" value="ship" checked> <span>Mail them to me</span></label>
+        <label class="check local-opt"><input type="radio" name="ofull" value="pickup" disabled> <span>I'll pick them up</span></label>
+        <label class="check local-opt"><input type="radio" name="ofull" value="delivery" disabled> <span>Hand-deliver them</span></label></fieldset>
       <p class="hint" id="olocalnote">Pickup and hand delivery open up if your ZIP code is nearby.</p>
-      <div class="field" id="oaddrbox"><label for="oaddr">Address to send it to</label><textarea id="oaddr" rows="3" autocomplete="street-address" placeholder="Street, city, state and ZIP"></textarea></div>
+      <div class="field" id="oaddrbox"><label for="oaddr">Address to send them to</label><textarea id="oaddr" rows="3" autocomplete="street-address" placeholder="Street, city, state and ZIP"></textarea></div>
+      <div class="order-summary" id="osummary"></div>
       <div class="field"><label for="onotes">Anything else? <span class="muted small">(optional)</span></label><textarea id="onotes" rows="2" placeholder="Best times, questions…"></textarea></div>
-      <p class="small muted">The calendar is printed the way it looks here when it's printed, so finish any changes first.
-        By ordering, you're letting the person who runs this site see this calendar to print it.</p>
+      <p class="small muted">Each calendar is printed the way it looks here when it's printed, so finish any changes first.
+        By ordering, you're letting the person who runs this site see these calendars to print them.</p>
       <div class="error" id="oerr"></div>
       <div class="row"><button class="primary" id="osend">Send my order</button><button type="button" id="ocancelform">Never mind</button></div>
     </form>` : ''}
     ${mine.length ? `<h3 class="small muted" style="margin-top:1rem">Your orders</h3><ul class="order-mine">${mine.map(o => `<li>
-      <span>${day(o.created_at)} · ${o.year} · ${o.copies} cop${o.copies === 1 ? 'y' : 'ies'} · ${{ ship: 'by mail', delivery: 'hand delivery', pickup: 'pickup' }[o.fulfillment] || o.fulfillment}</span>
+      <span>${day(o.created_at)} · ${o.year} · ${o.items.map(i => `${i.copies} × ${esc(i.title)}`).join(', ')} · ${{ ship: 'by mail', delivery: 'hand delivery', pickup: 'pickup' }[o.fulfillment] || o.fulfillment}</span>
       <span class="badge st-${o.status}">${words[o.status] || o.status}</span>
       ${o.status === 'new' ? `<button class="link danger" data-ocancel="${o.id}">Cancel</button>` : ''}</li>`).join('')}</ul>` : ''}`;
-  $('#oopen', box)?.addEventListener('click', () => drawOrderCard(box, true).then(() => $('#ozip', box)?.focus()));
-  // Check the ZIP as soon as it's typed, so nobody far away fills in the whole form for nothing.
-  const zipInput = $('#ozip', box);
-  if (zipInput) {
-    let lastZip = '';
-    zipInput.addEventListener('input', async () => {
-      const zip = zipInput.value.replace(/\D/g, '').slice(0, 5);
-      zipInput.value = zip;
-      const msg = $('#ozipmsg', box);
-      if (zip.length < 5) { msg.textContent = ''; msg.className = 'small'; lastZip = ''; return; }
-      if (zip === lastZip) return;
-      lastZip = zip;
-      try {
-        const res = await api.get(`/api/calendars/${id}/print-zip?zip=${zip}`);
-        msg.textContent = res.ok ? '✓' : res.reason;
-        msg.className = `small ${res.ok ? 'ok' : 'error'}`;
-        if (res.ok) setNear(res.near, res.nearText);
-      } catch (err) { msg.textContent = err.message; msg.className = 'small error'; }
-    });
-  }
+
+  $('#oopen', box)?.addEventListener('click', () => drawOrderCard(box, true).then(() => $('.oi-copies', box)?.focus()));
   $('#ocancelform', box)?.addEventListener('click', () => drawOrderCard(box));
-  const syncAddr = () => { $('#oaddrbox', box).hidden = box.querySelector('[name="ofull"]:checked').value === 'pickup'; };
+  if (!open) { wireCancel(); return; }
+
+  const items = () => [...box.querySelectorAll('.order-item-row')].map(r => ({ calendarId: Number(r.querySelector('.oi-cal').value), copies: Number(r.querySelector('.oi-copies').value) || 0 }));
+  const how = () => box.querySelector('[name="ofull"]:checked').value;
+  // The running total, and (for mail) the shipping estimate, always labelled as an estimate.
+  const summary = () => {
+    const list = items(), total = list.reduce((n, i) => n + i.copies, 0);
+    box.querySelectorAll('.oi-remove').forEach(b => { b.hidden = list.length < 2; });
+    const dup = new Set(list.map(i => i.calendarId)).size !== list.length;
+    let ship = '';
+    if (how() === 'ship' && total > 0) {
+      const est = estimate(total);
+      ship = est != null
+        ? ` · Estimated shipping: <strong>about ${money(est)}</strong> <span class="muted">(the final shipping cost is confirmed with you before anything is printed)</span>`
+        : ' · Shipping: <strong>we\'ll quote it</strong> for an order this size, before anything is printed';
+    }
+    $('#osummary', box).innerHTML = total
+      ? `<strong>${total}</strong> calendar${total === 1 ? '' : 's'} in all${ship}${dup ? '<div class="error small">The same calendar is listed twice. Change its number of copies instead.</div>' : ''}`
+      : '';
+  };
+  const syncAddr = () => { $('#oaddrbox', box).hidden = how() === 'pickup'; summary(); };
   box.querySelectorAll('[name="ofull"]').forEach(rb => rb.onchange = syncAddr);
+  $('#oadd', box)?.addEventListener('click', () => {
+    const used = new Set(items().map(i => i.calendarId));
+    const next = myCals.find(c => !used.has(c.id)) || myCals[0];
+    $('#oitems', box).insertAdjacentHTML('beforeend', itemRow(next.id));
+    summary();
+  });
+  $('#oitems', box).addEventListener('input', summary);
+  $('#oitems', box).addEventListener('change', summary);
+  $('#oitems', box).addEventListener('click', e => {
+    if (!e.target.closest('.oi-remove')) return;
+    e.target.closest('.order-item-row').remove();
+    summary();
+  });
   // Pickup and hand delivery only for ZIP codes near the owner; mail works everywhere.
   const setNear = (near, text) => {
     box.querySelectorAll('.local-opt input').forEach(rb => { rb.disabled = !near; });
     box.querySelectorAll('.local-opt').forEach(l => l.classList.toggle('unavailable', !near));
-    if (!near && box.querySelector('[name="ofull"]:checked').value !== 'ship') box.querySelector('[name="ofull"][value="ship"]').checked = true;
-    const note = $('#olocalnote', box);
-    if (note) note.textContent = near ? 'You\'re nearby, so pickup and hand delivery are available too.' : `Pickup and hand delivery are only available ${text}, but we can mail it to you.`;
+    if (!near && how() !== 'ship') box.querySelector('[name="ofull"][value="ship"]').checked = true;
+    $('#olocalnote', box).textContent = near ? 'You\'re nearby, so pickup and hand delivery are available too.' : `Pickup and hand delivery are only available ${text}, but we can mail them to you.`;
     syncAddr();
   };
-  $('#of', box)?.addEventListener('submit', async e => {
+  const zipInput = $('#ozip', box);
+  let lastZip = '';
+  zipInput.addEventListener('input', async () => {
+    const zip = zipInput.value.replace(/\D/g, '').slice(0, 5);
+    zipInput.value = zip;
+    const msg = $('#ozipmsg', box);
+    if (zip.length < 5) { msg.textContent = ''; msg.className = 'small'; lastZip = ''; return; }
+    if (zip === lastZip) return;
+    lastZip = zip;
+    try {
+      const res = await api.get(`/api/print-orders/zip?zip=${zip}`);
+      msg.textContent = res.ok ? '✓' : res.reason;
+      msg.className = `small ${res.ok ? 'ok' : 'error'}`;
+      if (res.ok) setNear(res.near, res.nearText);
+    } catch (err) { msg.textContent = err.message; msg.className = 'small error'; }
+  });
+  summary();
+
+  $('#of', box).addEventListener('submit', async e => {
     e.preventDefault();
     const btn = $('#osend', box); btn.disabled = true;
     try {
-      await api.post(`/api/calendars/${id}/print-orders`, {
-        year: cal.year, copies: $('#ocopies', box).value, name: $('#oname', box).value, phone: $('#ophone', box).value,
-        email: $('#oemail', box).value, fulfillment: box.querySelector('[name="ofull"]:checked').value,
-        address: $('#oaddr', box).value, notes: $('#onotes', box).value, zip: $('#ozip', box).value,
+      const res = await api.post('/api/print-orders', {
+        items: items(), year: cal.year, name: $('#oname', box).value, phone: $('#ophone', box).value,
+        email: $('#oemail', box).value, fulfillment: how(), address: $('#oaddr', box).value,
+        notes: $('#onotes', box).value, zip: zipInput.value,
       });
       toast('Order sent! Check your email for a copy.');
       drawOrderCard(box);
     } catch (err) { $('#oerr', box).textContent = err.message; btn.disabled = false; }
   });
-  box.onclick = async e => {
-    const c = e.target.closest('[data-ocancel]');
-    if (!c) return;
-    if (!await confirmBox('Cancel this order?', 'Cancel order', true)) return;
-    try { await api.del(`/api/calendars/${id}/print-orders/${c.dataset.ocancel}`); toast('Order cancelled.'); drawOrderCard(box); }
-    catch (err) { fail(err); }
-  };
+
+  function wireCancel() {
+    box.onclick = async e => {
+      const c = e.target.closest('[data-ocancel]');
+      if (!c) return;
+      if (!await confirmBox('Cancel this order?', 'Cancel order', true)) return;
+      try { await api.del(`/api/print-orders/${c.dataset.ocancel}`); toast('Order cancelled.'); drawOrderCard(box); }
+      catch (err) { fail(err); }
+    };
+  }
+  wireCancel();
 }
 
-// The Owner page's list of print orders, with a button to make each one's PDF.
+// The Owner page's list of print orders, with a "Download PDF" button for each calendar in an order.
 async function drawOwnerOrders() {
   const box = $('#orders');
   if (!box) return;
@@ -414,7 +463,9 @@ async function drawOwnerOrders() {
   try { data = await api.get('/api/owner/orders'); } catch (err) { box.innerHTML = `<h2>Print orders</h2><p class="error">${esc(err.message)}</p>`; return; }
   let show = 'open';
   const when = s => new Date(s.replace(' ', 'T') + 'Z').toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const money = n => `$${Number(n).toFixed(Number.isInteger(Number(n)) ? 0 : 2)}`;
   const isOpen = o => o.status === 'new' || o.status === 'printed' || (o.status === 'delivered' && !o.paid);
+  const tableText = (data.shippingTable || []).map(r => `${r.min === r.max ? r.min : `${r.min}–${r.max}`} → ${money(r.price)}`).join(', ');
   const draw = () => {
     const list = data.orders.filter(o => show === 'all' || isOpen(o));
     const copies = list.filter(o => o.status === 'new').reduce((n, o) => n + o.copies, 0);
@@ -423,8 +474,9 @@ async function drawOwnerOrders() {
         ? 'Ordering is <strong>on</strong> for everyone. To hide it again, set <strong>PRINT_ORDERS</strong> to <strong>off</strong> in Render → Environment.'
         : 'Ordering is <strong>off</strong>: only you can see the order button (on any calendar\'s Print / PDF tab), so you can try it out. To open it to everyone, set <strong>PRINT_ORDERS</strong> to <strong>on</strong> in Render → Environment. You can also set <strong>PRINT_PRICE</strong> (e.g. "$30 per calendar") and <strong>PRINT_AREA</strong> (e.g. "Indianapolis area").'}
         ${data.homeZipSet
-          ? ` Mail is offered everywhere; pickup and hand delivery only within about <strong>${data.miles} miles</strong> of your ZIP code (change with <strong>PRINT_MILES</strong>). Optional: <strong>PRINT_SHIPPING</strong> (e.g. "+$8 shipping").`
-          : ' <strong>Set PRINT_HOME_ZIP</strong> to your ZIP code so pickup and hand delivery are only offered nearby (about 20 miles; change with <strong>PRINT_MILES</strong>). Until then, they\'re offered to everyone. Optional: <strong>PRINT_SHIPPING</strong> (e.g. "+$8 shipping").'}</p>
+          ? ` Mail is offered everywhere; pickup and hand delivery only within about <strong>${data.miles} miles</strong> of your ZIP code (change with <strong>PRINT_MILES</strong>).`
+          : ' <strong>Set PRINT_HOME_ZIP</strong> to your ZIP code so pickup and hand delivery are only offered nearby (about 20 miles; change with <strong>PRINT_MILES</strong>). Until then, they\'re offered to everyone.'}
+        Estimated shipping by number of copies: ${tableText} (change with <strong>PRINT_SHIPPING_TABLE</strong>, e.g. <code>1-2:14, 3-8:26, 9-20:36</code>). Customers are told it's an estimate and that you'll confirm the final cost before printing.</p>
       <div class="toolbar acct-tools"><div class="seg" role="group" aria-label="Show">
         <button data-oshow="open" class="${show === 'open' ? 'active' : ''}">To do</button>
         <button data-oshow="all" class="${show === 'all' ? 'active' : ''}">All</button></div>
@@ -432,24 +484,28 @@ async function drawOwnerOrders() {
       ${list.length ? `<div class="order-list">${list.map(o => `<div class="order-item st-${o.status}">
         <div class="order-main">
           <div><strong>#${o.id} · ${esc(o.name)}</strong> <span class="muted small">${when(o.created_at)}</span></div>
-          <div>${o.copies} × <strong>${esc(o.title || '(calendar deleted)')}</strong> ${o.year}${o.include_cover ? ' <span class="muted small">with cover</span>' : ''}</div>
+          <div class="small">${o.year} · <strong>${o.copies}</strong> calendar${o.copies === 1 ? '' : 's'} in all</div>
+          <ul class="order-items">${o.items.map(i => `<li>
+            <span><strong>${i.copies} ×</strong> ${esc(i.title)}${i.include_cover ? ' <span class="muted small">with cover</span>' : ''}${i.deleted ? ' <span class="error small">(calendar deleted)</span>' : ''}</span>
+            ${i.deleted ? '' : `<button class="small-btn" data-opdf="${o.id}:${i.id}">Download PDF</button>`}
+            <span class="small" data-oprog="${o.id}:${i.id}"></span></li>`).join('')}</ul>
           <div class="small">${{ ship: `📦 Mail to: ${esc(o.address)}`, delivery: `🚗 Hand-deliver to: ${esc(o.address)}`, pickup: '🏠 Pickup' }[o.fulfillment] || esc(o.fulfillment)}${o.zip ? ` · ZIP ${esc(o.zip)}${o.miles != null ? ` (about ${o.miles} mi)` : ''}` : ''}</div>
+          ${o.fulfillment === 'ship' ? `<div class="small">Shipping estimate shown: <strong>${o.ship_estimate != null ? money(o.ship_estimate) : 'none (too many for the table, quote it)'}</strong> · confirm the real cost before printing</div>` : ''}
           <div class="small">${o.phone ? `<a href="tel:${esc(o.phone)}">${esc(o.phone)}</a> · ` : ''}<a href="mailto:${esc(o.email)}">${esc(o.email)}</a></div>
           ${o.notes ? `<div class="small order-notes">“${esc(o.notes)}”</div>` : ''}
         </div>
         <div class="order-side">
           <select data-ostatus="${o.id}" aria-label="Status of order ${o.id}">${['new', 'printed', 'delivered', 'cancelled'].map(s =>
-            `<option value="${s}" ${s === o.status ? 'selected' : ''}>${{ new: 'New', printed: 'Printed', delivered: 'Delivered', cancelled: 'Cancelled' }[s]}</option>`).join('')}</select>
+            `<option value="${s}" ${s === o.status ? 'selected' : ''}>${{ new: 'New', printed: 'Printed', delivered: o.fulfillment === 'pickup' ? 'Picked up' : 'Delivered', cancelled: 'Cancelled' }[s]}</option>`).join('')}</select>
           <label class="check"><input type="checkbox" data-opaid="${o.id}" ${o.paid ? 'checked' : ''}> <span>Paid</span></label>
-          ${o.title ? `<button class="primary" data-opdf="${o.id}">Download PDF</button>` : ''}
-          <div class="small" data-oprog="${o.id}"></div>
         </div></div>`).join('')}</div>`
         : `<p class="muted">${show === 'open' ? 'Nothing to do right now.' : 'No orders yet.'}</p>`}`;
   };
   const update = async (oid, change) => {
     try {
       const { order } = await api.patch(`/api/owner/orders/${oid}`, change);
-      Object.assign(data.orders.find(o => o.id === order.id), order);
+      const i = data.orders.findIndex(o => o.id === order.id);
+      data.orders[i] = order;
       draw();
     } catch (err) { fail(err); draw(); }
   };
@@ -462,19 +518,19 @@ async function drawOwnerOrders() {
     if (sb) { show = sb.dataset.oshow; draw(); return; }
     const pb = e.target.closest('[data-opdf]');
     if (!pb) return;
-    const oid = Number(pb.dataset.opdf), prog = $(`[data-oprog="${oid}"]`, box);
+    const [oid, itemId] = pb.dataset.opdf.split(':').map(Number), prog = $(`[data-oprog="${oid}:${itemId}"]`, box);
     pb.disabled = true;
     try {
-      const d = await api.get(`/api/owner/orders/${oid}/calendar`);
+      const d = await api.get(`/api/owner/orders/${oid}/items/${itemId}/calendar`);
       const themes = {}; for (const t of d.themes) themes[t.month] = t;
       const notes = {}; for (const n of d.notes) notes[n.month] = n.text;
       const orderData = { calendar: d.calendar, year: d.year, events: d.events, themes, notes };
       const { makePdf } = await import('./pdf.js');
       const blob = await makePdf({ months: Array.from({ length: 12 }, (_, i) => i + 1), data: orderData, paperKey: d.calendar.paper,
-        cover: d.include_cover ? d.calendar.cover_template : null, onProgress: (n, t) => { prog.textContent = `Making page ${n} of ${t}…`; } });
+        cover: d.include_cover ? d.calendar.cover_template : null, onProgress: (n, t) => { prog.textContent = `Page ${n} of ${t}…`; } });
       const name = `Order ${oid} - ${d.calendar.title} ${d.year}`.replace(/[^\w .-]+/g, '').replace(/\s+/g, ' ').trim();
       const url = URL.createObjectURL(blob);
-      prog.innerHTML = `<a class="btn" href="${url}" download="${esc(name)}.pdf" target="_blank" rel="noopener">Open PDF</a>`;
+      prog.innerHTML = `<a class="btn small-btn" href="${url}" download="${esc(name)}.pdf" target="_blank" rel="noopener">Open PDF</a>`;
     } catch (err) { prog.textContent = ''; fail(err); }
     pb.disabled = false;
   };
@@ -1484,7 +1540,7 @@ function viewPrivacy() {
       the birthdays and anniversaries in it, so only share it with family. The person who runs the site can see the list of
       accounts (each account's name, email address, when it was created and last used, and how many calendars and events it has),
       so they can remove fake or robot accounts and keep the site running. They don't look inside your calendars${siteConfig.printOrdersPublic
-        ? ' unless you order a printed copy: then they see that calendar, plus the name, phone number, email and address you give, to print and deliver it' : ''}, and they can technically
+        ? ' unless you order printed copies: then they see the calendars you order, plus the name, phone number, email, ZIP code and address you give, to print and send them' : ''}, and they can technically
       reach the database that stores them, but will only look at it if it's needed to keep the site working or fix
       a problem, or if the law requires it. They may also keep private backup copies of the database, so calendars
       can be brought back if something goes wrong; backups are kept only as long as they're useful.</p>

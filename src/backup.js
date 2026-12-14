@@ -12,7 +12,7 @@ import JSZip from 'jszip';
 import { sendMail, emailConfigured } from './mailer.js';
 
 // In the order they must be loaded back (each table only points at tables above it).
-export const BACKUP_TABLES = ['users', 'calendars', 'events', 'month_themes', 'month_notes', 'calendar_members', 'print_orders'];
+export const BACKUP_TABLES = ['users', 'calendars', 'events', 'month_themes', 'month_notes', 'calendar_members', 'print_orders', 'print_order_items'];
 
 export async function makeBackup(db) {
   const tables = {};

@@ -24,7 +24,7 @@ test('backup zip round trip into an empty database', async () => {
   await fill(db);
   const { buffer, name, counts } = await makeBackup(db);
   assert.match(name, /^family-calendar-backup-\d{4}-\d{2}-\d{2}\.zip$/);
-  assert.deepEqual(counts, { users: 2, calendars: 1, events: 2, month_themes: 1, month_notes: 1, calendar_members: 1, print_orders: 0 });
+  assert.deepEqual(counts, { users: 2, calendars: 1, events: 2, month_themes: 1, month_notes: 1, calendar_members: 1, print_orders: 0, print_order_items: 0 });
   const json = await (await JSZip.loadAsync(buffer)).file('backup.json').async('string');
   assert.ok(!json.includes('secret-session'), 'logins in progress are left out');
 

@@ -127,6 +127,18 @@ const MIGRATIONS = [
    `CREATE INDEX print_orders_user ON print_orders(user_id)`],
   // 10 — the customer's ZIP code on print orders (orders are only taken near the owner)
   [`ALTER TABLE print_orders ADD COLUMN zip TEXT NOT NULL DEFAULT ''`, `ALTER TABLE print_orders ADD COLUMN miles INTEGER`],
+  // 11 — one order can hold several different calendars; and the shipping estimate shown to the customer
+  [`CREATE TABLE print_order_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      order_id INTEGER NOT NULL,
+      calendar_id INTEGER NOT NULL,
+      title TEXT NOT NULL DEFAULT '',
+      copies INTEGER NOT NULL DEFAULT 1,
+      include_cover INTEGER NOT NULL DEFAULT 0)`,
+   `CREATE INDEX print_order_items_order ON print_order_items(order_id)`,
+   `INSERT INTO print_order_items (order_id, calendar_id, title, copies, include_cover)
+      SELECT o.id, o.calendar_id, COALESCE(c.title, ''), o.copies, o.include_cover FROM print_orders o LEFT JOIN calendars c ON c.id = o.calendar_id`,
+   `ALTER TABLE print_orders ADD COLUMN ship_estimate REAL`],
 ];
 
 // Rows come back as plain objects; ids as ordinary numbers.

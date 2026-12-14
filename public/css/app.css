@@ -231,6 +231,14 @@ dialog .buttons { display: flex; justify-content: flex-end; gap: .5rem; margin-t
 .order-form .radios input { width: auto; margin: 0; }
 .order-form .radios .local-opt.unavailable { opacity: .45; }
 #ozipmsg.ok { color: var(--primary); font-weight: 600; }
+.order-item-row { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; margin-bottom: .45rem; }
+.order-item-row .oi-cal { flex: 1 1 180px; min-width: 0; }
+.order-item-row .oi-copies { width: 5rem; }
+.order-summary { background: #f4f8f5; border-radius: 8px; padding: .55rem .75rem; margin: .2rem 0 1rem; font-size: .95rem; }
+.order-summary:empty { display: none; }
+.order-items { list-style: none; padding: 0; margin: .2rem 0; display: grid; gap: .3rem; }
+.order-items li { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+.small-btn { font-size: .85rem; padding: .3rem .6rem; }
 .order-mine { list-style: none; padding: 0; margin: .3rem 0 0; }
 .order-mine li { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; padding: .35rem 0; border-bottom: 1px solid var(--line); }
 .badge { font-size: .8rem; padding: .1rem .5rem; border-radius: 999px; background: #eef3ef; }
