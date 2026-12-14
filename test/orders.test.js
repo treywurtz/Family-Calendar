@@ -56,24 +56,30 @@ test('print orders: hidden until switched on, then order → owner prints → st
     assert.equal((await mom.call('POST', `/api/calendars/${calId}/print-orders`, { ...order, copies: 0 })).status, 400);
     assert.equal((await mom.call('POST', `/api/calendars/${calId}/print-orders`, { ...order, name: '' })).status, 400);
     assert.equal((await mom.call('POST', `/api/calendars/${calId}/print-orders`, { ...order, fulfillment: 'delivery', address: '' })).status, 400);
-    // only nearby: Kokomo (~50 miles) is too far, a made-up ZIP is refused, and the quick check never gives the distance
-    const far = await mom.call('POST', `/api/calendars/${calId}/print-orders`, { ...order, zip: '46901' });
-    assert.equal(far.status, 400); assert.match(far.body.error, /only available nearby/);
-    assert.equal((await mom.call('POST', `/api/calendars/${calId}/print-orders`, { ...order, zip: '00000' })).status, 400);
+    // pickup / hand delivery only nearby: Kokomo (~50 miles) can't pick up, but mail goes anywhere (here: Los Angeles)
+    const farPickup = await mom.call('POST', `/api/calendars/${calId}/print-orders`, { ...order, zip: '46901' });
+    assert.equal(farPickup.status, 400); assert.match(farPickup.body.error, /Mail it to me/);
+    assert.equal((await mom.call('POST', `/api/calendars/${calId}/print-orders`, { ...order, zip: '46901', fulfillment: 'delivery', address: '5 Far Rd, Kokomo' })).status, 400);
+    assert.equal((await mom.call('POST', `/api/calendars/${calId}/print-orders`, { ...order, zip: '90012', fulfillment: 'ship' })).status, 400, 'mail needs an address');
+    const mailed = await mom.call('POST', `/api/calendars/${calId}/print-orders`, { ...order, zip: '90012', fulfillment: 'ship', address: '200 N Spring St, Los Angeles, CA 90012' });
+    assert.equal(mailed.status, 201);
+    assert.equal((await mom.call('POST', `/api/calendars/${calId}/print-orders`, { ...order, zip: '00000', fulfillment: 'ship', address: '1 Nowhere Rd' })).status, 400, 'made-up ZIP');
     assert.equal((await mom.call('POST', `/api/calendars/${calId}/print-orders`, { ...order, zip: '' })).status, 400);
-    assert.deepEqual((await mom.call('GET', `/api/calendars/${calId}/print-zip?zip=46032`)).body, { ok: true, reason: null });
+    const near = (await mom.call('GET', `/api/calendars/${calId}/print-zip?zip=46032`)).body;
+    assert.equal(near.ok, true); assert.equal(near.near, true);
     const farCheck = (await mom.call('GET', `/api/calendars/${calId}/print-zip?zip=46901`)).body;
-    assert.equal(farCheck.ok, false); assert.ok(!('miles' in farCheck));
+    assert.equal(farCheck.ok, true); assert.equal(farCheck.near, false); assert.ok(!('miles' in farCheck), 'never the distance');
     process.env.PRINT_MILES = '60';
-    assert.equal((await mom.call('GET', `/api/calendars/${calId}/print-zip?zip=46901`)).body.ok, true, 'PRINT_MILES widens the area');
+    assert.equal((await mom.call('GET', `/api/calendars/${calId}/print-zip?zip=46901`)).body.near, true, 'PRINT_MILES widens the area');
     delete process.env.PRINT_MILES;
+    await mom.call('DELETE', `/api/calendars/${calId}/print-orders/${mailed.body.id}`);
     // can't order someone else's calendar
     assert.equal((await stranger.call('POST', `/api/calendars/${calId}/print-orders`, order)).status, 404);
     const placed = await mom.call('POST', `/api/calendars/${calId}/print-orders`, { ...order, fulfillment: 'delivery', address: '1 Main St, Town', notes: 'After 5pm' });
     assert.equal(placed.status, 201);
     assert.ok(logs.some(l => l.includes('New print order') && l.includes('1 Main St')), 'owner is emailed');
     assert.ok(logs.some(l => l.includes('mom@x.com') && l.includes('We got your calendar order')), 'customer is emailed');
-    assert.deepEqual((await mom.call('GET', `/api/calendars/${calId}/print-orders`)).body.orders.map(o => o.status), ['new']);
+    assert.deepEqual((await mom.call('GET', `/api/calendars/${calId}/print-orders`)).body.orders.map(o => o.status), ['new', 'cancelled']);
 
     // ---- owner side
     assert.equal((await mom.call('GET', '/api/owner/orders')).status, 404);

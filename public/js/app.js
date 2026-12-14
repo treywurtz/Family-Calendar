@@ -321,15 +321,15 @@ async function drawOrderCard(box, open = false) {
     <div class="order-head"><div><h2>Order a printed copy</h2>
       <p class="muted small">Get your ${cal.year} calendar printed for you (${coverLine}), without printing it yourself.
         ${siteConfig.printPrice ? `<strong>${esc(siteConfig.printPrice)}.</strong>` : ''}
-        ${siteConfig.printArea ? `Pickup or delivery in the ${esc(siteConfig.printArea)}.` : 'Pickup or local delivery.'}
-        You'll pay when you get it.</p></div>
+        Mailed anywhere in the US${siteConfig.printShipping ? ` (${esc(siteConfig.printShipping)})` : ''}, or pick up / hand delivery nearby${siteConfig.printArea ? ` (${esc(siteConfig.printArea)})` : ''}.
+        You'll be contacted about payment.</p></div>
       ${open ? '' : '<button class="primary" id="oopen">Order a printed copy</button>'}</div>
     ${testNote}
     ${open ? `<form id="of" class="order-form" novalidate>
       <div class="field zip-field"><label for="ozip">Your ZIP code</label>
         <div class="row" style="align-items:center;gap:.6rem"><input id="ozip" inputmode="numeric" autocomplete="postal-code" maxlength="5" style="max-width:9rem" required>
         <span class="small" id="ozipmsg"></span></div>
-        <div class="hint">Printed copies are only available nearby${siteConfig.printArea ? ` (${esc(siteConfig.printArea)})` : ''}.</div></div>
+        <div class="hint">So we know whether pickup and hand delivery are possible for you.</div></div>
       <div class="row">
         <div class="field" style="flex:2 1 200px"><label for="oname">Your name</label><input id="oname" autocomplete="name" value="${esc(user?.name || '')}" required></div>
         <div class="field" style="flex:1 1 140px"><label for="ophone">Phone</label><input id="ophone" type="tel" autocomplete="tel" placeholder="So we can reach you"></div>
@@ -337,9 +337,11 @@ async function drawOrderCard(box, open = false) {
       </div>
       <div class="field"><label for="oemail">Email</label><input id="oemail" type="email" autocomplete="email" value="${esc(user?.email || '')}"></div>
       <fieldset class="radios"><legend>How do you want to get it?</legend>
-        <label class="check"><input type="radio" name="ofull" value="pickup" checked> <span>I'll pick it up</span></label>
-        <label class="check"><input type="radio" name="ofull" value="delivery"> <span>Deliver it to me</span></label></fieldset>
-      <div class="field" id="oaddrbox" hidden><label for="oaddr">Delivery address</label><textarea id="oaddr" rows="2" autocomplete="street-address"></textarea></div>
+        <label class="check"><input type="radio" name="ofull" value="ship" checked> <span>Mail it to me${siteConfig.printShipping ? ` <span class="muted small">(${esc(siteConfig.printShipping)})</span>` : ''}</span></label>
+        <label class="check local-opt"><input type="radio" name="ofull" value="pickup" disabled> <span>I'll pick it up</span></label>
+        <label class="check local-opt"><input type="radio" name="ofull" value="delivery" disabled> <span>Hand-deliver it</span></label></fieldset>
+      <p class="hint" id="olocalnote">Pickup and hand delivery open up if your ZIP code is nearby.</p>
+      <div class="field" id="oaddrbox"><label for="oaddr">Address to send it to</label><textarea id="oaddr" rows="3" autocomplete="street-address" placeholder="Street, city, state and ZIP"></textarea></div>
       <div class="field"><label for="onotes">Anything else? <span class="muted small">(optional)</span></label><textarea id="onotes" rows="2" placeholder="Best times, questions…"></textarea></div>
       <p class="small muted">The calendar is printed the way it looks here when it's printed, so finish any changes first.
         By ordering, you're letting the person who runs this site see this calendar to print it.</p>
@@ -347,7 +349,7 @@ async function drawOrderCard(box, open = false) {
       <div class="row"><button class="primary" id="osend">Send my order</button><button type="button" id="ocancelform">Never mind</button></div>
     </form>` : ''}
     ${mine.length ? `<h3 class="small muted" style="margin-top:1rem">Your orders</h3><ul class="order-mine">${mine.map(o => `<li>
-      <span>${day(o.created_at)} · ${o.year} · ${o.copies} cop${o.copies === 1 ? 'y' : 'ies'} · ${o.fulfillment === 'delivery' ? 'delivery' : 'pickup'}</span>
+      <span>${day(o.created_at)} · ${o.year} · ${o.copies} cop${o.copies === 1 ? 'y' : 'ies'} · ${{ ship: 'by mail', delivery: 'hand delivery', pickup: 'pickup' }[o.fulfillment] || o.fulfillment}</span>
       <span class="badge st-${o.status}">${words[o.status] || o.status}</span>
       ${o.status === 'new' ? `<button class="link danger" data-ocancel="${o.id}">Cancel</button>` : ''}</li>`).join('')}</ul>` : ''}`;
   $('#oopen', box)?.addEventListener('click', () => drawOrderCard(box, true).then(() => $('#ozip', box)?.focus()));
@@ -364,14 +366,24 @@ async function drawOrderCard(box, open = false) {
       lastZip = zip;
       try {
         const res = await api.get(`/api/calendars/${id}/print-zip?zip=${zip}`);
-        msg.textContent = res.ok ? '✓ We can do that' : res.reason;
+        msg.textContent = res.ok ? '✓' : res.reason;
         msg.className = `small ${res.ok ? 'ok' : 'error'}`;
-        $('#osend', box).disabled = !res.ok;
+        if (res.ok) setNear(res.near, res.nearText);
       } catch (err) { msg.textContent = err.message; msg.className = 'small error'; }
     });
   }
   $('#ocancelform', box)?.addEventListener('click', () => drawOrderCard(box));
-  box.querySelectorAll('[name="ofull"]').forEach(rb => rb.onchange = () => { $('#oaddrbox', box).hidden = box.querySelector('[name="ofull"]:checked').value !== 'delivery'; });
+  const syncAddr = () => { $('#oaddrbox', box).hidden = box.querySelector('[name="ofull"]:checked').value === 'pickup'; };
+  box.querySelectorAll('[name="ofull"]').forEach(rb => rb.onchange = syncAddr);
+  // Pickup and hand delivery only for ZIP codes near the owner; mail works everywhere.
+  const setNear = (near, text) => {
+    box.querySelectorAll('.local-opt input').forEach(rb => { rb.disabled = !near; });
+    box.querySelectorAll('.local-opt').forEach(l => l.classList.toggle('unavailable', !near));
+    if (!near && box.querySelector('[name="ofull"]:checked').value !== 'ship') box.querySelector('[name="ofull"][value="ship"]').checked = true;
+    const note = $('#olocalnote', box);
+    if (note) note.textContent = near ? 'You\'re nearby, so pickup and hand delivery are available too.' : `Pickup and hand delivery are only available ${text}, but we can mail it to you.`;
+    syncAddr();
+  };
   $('#of', box)?.addEventListener('submit', async e => {
     e.preventDefault();
     const btn = $('#osend', box); btn.disabled = true;
@@ -411,8 +423,8 @@ async function drawOwnerOrders() {
         ? 'Ordering is <strong>on</strong> for everyone. To hide it again, set <strong>PRINT_ORDERS</strong> to <strong>off</strong> in Render → Environment.'
         : 'Ordering is <strong>off</strong>: only you can see the order button (on any calendar\'s Print / PDF tab), so you can try it out. To open it to everyone, set <strong>PRINT_ORDERS</strong> to <strong>on</strong> in Render → Environment. You can also set <strong>PRINT_PRICE</strong> (e.g. "$30 per calendar") and <strong>PRINT_AREA</strong> (e.g. "Indianapolis area").'}
         ${data.homeZipSet
-          ? ` Orders are only taken from ZIP codes within about <strong>${data.miles} miles</strong> of yours (change with <strong>PRINT_MILES</strong>).`
-          : ' <strong>Set PRINT_HOME_ZIP</strong> to your ZIP code so orders are only taken nearby (about 20 miles; change with <strong>PRINT_MILES</strong>). Until then, any ZIP code is accepted.'}</p>
+          ? ` Mail is offered everywhere; pickup and hand delivery only within about <strong>${data.miles} miles</strong> of your ZIP code (change with <strong>PRINT_MILES</strong>). Optional: <strong>PRINT_SHIPPING</strong> (e.g. "+$8 shipping").`
+          : ' <strong>Set PRINT_HOME_ZIP</strong> to your ZIP code so pickup and hand delivery are only offered nearby (about 20 miles; change with <strong>PRINT_MILES</strong>). Until then, they\'re offered to everyone. Optional: <strong>PRINT_SHIPPING</strong> (e.g. "+$8 shipping").'}</p>
       <div class="toolbar acct-tools"><div class="seg" role="group" aria-label="Show">
         <button data-oshow="open" class="${show === 'open' ? 'active' : ''}">To do</button>
         <button data-oshow="all" class="${show === 'all' ? 'active' : ''}">All</button></div>
@@ -421,7 +433,7 @@ async function drawOwnerOrders() {
         <div class="order-main">
           <div><strong>#${o.id} · ${esc(o.name)}</strong> <span class="muted small">${when(o.created_at)}</span></div>
           <div>${o.copies} × <strong>${esc(o.title || '(calendar deleted)')}</strong> ${o.year}${o.include_cover ? ' <span class="muted small">with cover</span>' : ''}</div>
-          <div class="small">${o.fulfillment === 'delivery' ? `🚗 Deliver to: ${esc(o.address)}` : '🏠 Pickup'}${o.zip ? ` · ZIP ${esc(o.zip)}${o.miles != null ? ` (about ${o.miles} mi)` : ''}` : ''}</div>
+          <div class="small">${{ ship: `📦 Mail to: ${esc(o.address)}`, delivery: `🚗 Hand-deliver to: ${esc(o.address)}`, pickup: '🏠 Pickup' }[o.fulfillment] || esc(o.fulfillment)}${o.zip ? ` · ZIP ${esc(o.zip)}${o.miles != null ? ` (about ${o.miles} mi)` : ''}` : ''}</div>
           <div class="small">${o.phone ? `<a href="tel:${esc(o.phone)}">${esc(o.phone)}</a> · ` : ''}<a href="mailto:${esc(o.email)}">${esc(o.email)}</a></div>
           ${o.notes ? `<div class="small order-notes">“${esc(o.notes)}”</div>` : ''}
         </div>
