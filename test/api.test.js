@@ -131,7 +131,7 @@ test('password reset, login limits, owner numbers', async () => {
     await other.call('POST', '/api/auth/signup', { email: 'other@x.com', password: 'password2' });
 
     // config is public; owner flag only for the owner
-    assert.deepEqual((await anon.call('GET', '/api/config')).body, { contactEmail: 'hello@x.com', owner: false });
+    assert.deepEqual((await anon.call('GET', '/api/config')).body, { contactEmail: 'hello@x.com', owner: false, printOrders: false, printOrdersPublic: false });
     assert.equal((await owner.call('GET', '/api/config')).body.owner, true);
     // owner numbers: owner only, and totals only
     assert.equal((await other.call('GET', '/api/owner/stats')).status, 404);

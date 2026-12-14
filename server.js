@@ -13,6 +13,7 @@ import { calendarRouter, feedHandler } from './src/calendars.js';
 import { invitesRouter } from './src/sharing.js';
 import { keepEmailKeyActive } from './src/mailer.js';
 import { makeBackup, maybeEmailBackup } from './src/backup.js';
+import { printOrderConfig, ownerOrderRoutes } from './src/orders.js';
 
 export function createApp({ db, production = process.env.NODE_ENV === 'production' } = {}) {
   const app = express();
@@ -58,7 +59,8 @@ export function createApp({ db, production = process.env.NODE_ENV === 'productio
   // Public settings the pages need (no secrets).
   const isOwner = req => Boolean(req.user && process.env.OWNER_EMAIL
     && req.user.email.toLowerCase() === process.env.OWNER_EMAIL.trim().toLowerCase());
-  app.get('/api/config', (req, res) => res.json({ contactEmail: process.env.CONTACT_EMAIL || null, owner: isOwner(req) }));
+  app.get('/api/config', (req, res) => res.json({ contactEmail: process.env.CONTACT_EMAIL || null, owner: isOwner(req), ...printOrderConfig(req.user) }));
+  ownerOrderRoutes(app, db);
 
   // Owner-only numbers: totals only, never anyone's details.
   app.get('/api/owner/stats', async (req, res) => {

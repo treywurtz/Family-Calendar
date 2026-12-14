@@ -106,6 +106,25 @@ const MIGRATIONS = [
   [`ALTER TABLE calendars ADD COLUMN hide_numbers INTEGER NOT NULL DEFAULT 0`],
   // 8 — when each person last used the site (for the Owner page's account list)
   [`ALTER TABLE users ADD COLUMN last_seen_at TEXT`],
+  // 9 — printed copies ordered from the site's owner (off until PRINT_ORDERS=on)
+  [`CREATE TABLE print_orders (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id),
+      calendar_id INTEGER NOT NULL,
+      year INTEGER NOT NULL,
+      copies INTEGER NOT NULL DEFAULT 1,
+      name TEXT NOT NULL,
+      phone TEXT NOT NULL DEFAULT '',
+      email TEXT NOT NULL,
+      fulfillment TEXT NOT NULL DEFAULT 'pickup',
+      address TEXT NOT NULL DEFAULT '',
+      notes TEXT NOT NULL DEFAULT '',
+      include_cover INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'new',
+      paid INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')))`,
+   `CREATE INDEX print_orders_user ON print_orders(user_id)`],
 ];
 
 // Rows come back as plain objects; ids as ordinary numbers.

@@ -306,6 +306,143 @@ function viewReset(token) {
 
 // ------------------------------------------------------------------ calendar list
 
+// ------------------------------------------------------------------ printed copies (owner prints & delivers)
+
+async function drawOrderCard(box, open = false) {
+  const id = cal.calendar.id;
+  let mine = [];
+  try { ({ orders: mine } = await api.get(`/api/calendars/${id}/print-orders`)); } catch { /* fine: just no list */ }
+  const words = { new: 'Received', printed: 'Printed, ready soon', delivered: 'Delivered', cancelled: 'Cancelled' };
+  const day = s => new Date(s.replace(' ', 'T') + 'Z').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const testNote = siteConfig.printOrdersPublic ? '' : `<p class="owner-only-note small"><strong>Only you can see this.</strong>
+    It stays hidden from everyone else until <strong>PRINT_ORDERS</strong> is set to <strong>on</strong> in Render → Environment.</p>`;
+  const coverLine = cal.calendar.cover_template ? 'a cover page and all 12 months' : 'all 12 months';
+  box.innerHTML = `
+    <div class="order-head"><div><h2>Order a printed copy</h2>
+      <p class="muted small">Get your ${cal.year} calendar printed for you (${coverLine}), without printing it yourself.
+        ${siteConfig.printPrice ? `<strong>${esc(siteConfig.printPrice)}.</strong>` : ''}
+        ${siteConfig.printArea ? `Pickup or delivery in the ${esc(siteConfig.printArea)}.` : 'Pickup or local delivery.'}
+        You'll pay when you get it.</p></div>
+      ${open ? '' : '<button class="primary" id="oopen">Order a printed copy</button>'}</div>
+    ${testNote}
+    ${open ? `<form id="of" class="order-form" novalidate>
+      <div class="row">
+        <div class="field" style="flex:2 1 200px"><label for="oname">Your name</label><input id="oname" autocomplete="name" value="${esc(user?.name || '')}" required></div>
+        <div class="field" style="flex:1 1 140px"><label for="ophone">Phone</label><input id="ophone" type="tel" autocomplete="tel" placeholder="So we can reach you"></div>
+        <div class="field" style="flex:0 0 100px"><label for="ocopies">Copies</label><input id="ocopies" type="number" min="1" max="20" value="1"></div>
+      </div>
+      <div class="field"><label for="oemail">Email</label><input id="oemail" type="email" autocomplete="email" value="${esc(user?.email || '')}"></div>
+      <fieldset class="radios"><legend>How do you want to get it?</legend>
+        <label class="check"><input type="radio" name="ofull" value="pickup" checked> <span>I'll pick it up</span></label>
+        <label class="check"><input type="radio" name="ofull" value="delivery"> <span>Deliver it to me</span></label></fieldset>
+      <div class="field" id="oaddrbox" hidden><label for="oaddr">Delivery address</label><textarea id="oaddr" rows="2" autocomplete="street-address"></textarea></div>
+      <div class="field"><label for="onotes">Anything else? <span class="muted small">(optional)</span></label><textarea id="onotes" rows="2" placeholder="Best times, questions…"></textarea></div>
+      <p class="small muted">The calendar is printed the way it looks here when it's printed, so finish any changes first.
+        By ordering, you're letting the person who runs this site see this calendar to print it.</p>
+      <div class="error" id="oerr"></div>
+      <div class="row"><button class="primary" id="osend">Send my order</button><button type="button" id="ocancelform">Never mind</button></div>
+    </form>` : ''}
+    ${mine.length ? `<h3 class="small muted" style="margin-top:1rem">Your orders</h3><ul class="order-mine">${mine.map(o => `<li>
+      <span>${day(o.created_at)} · ${o.year} · ${o.copies} cop${o.copies === 1 ? 'y' : 'ies'} · ${o.fulfillment === 'delivery' ? 'delivery' : 'pickup'}</span>
+      <span class="badge st-${o.status}">${words[o.status] || o.status}</span>
+      ${o.status === 'new' ? `<button class="link danger" data-ocancel="${o.id}">Cancel</button>` : ''}</li>`).join('')}</ul>` : ''}`;
+  $('#oopen', box)?.addEventListener('click', () => drawOrderCard(box, true).then(() => $('#oname', box)?.focus()));
+  $('#ocancelform', box)?.addEventListener('click', () => drawOrderCard(box));
+  box.querySelectorAll('[name="ofull"]').forEach(rb => rb.onchange = () => { $('#oaddrbox', box).hidden = box.querySelector('[name="ofull"]:checked').value !== 'delivery'; });
+  $('#of', box)?.addEventListener('submit', async e => {
+    e.preventDefault();
+    const btn = $('#osend', box); btn.disabled = true;
+    try {
+      await api.post(`/api/calendars/${id}/print-orders`, {
+        year: cal.year, copies: $('#ocopies', box).value, name: $('#oname', box).value, phone: $('#ophone', box).value,
+        email: $('#oemail', box).value, fulfillment: box.querySelector('[name="ofull"]:checked').value,
+        address: $('#oaddr', box).value, notes: $('#onotes', box).value,
+      });
+      toast('Order sent! Check your email for a copy.');
+      drawOrderCard(box);
+    } catch (err) { $('#oerr', box).textContent = err.message; btn.disabled = false; }
+  });
+  box.onclick = async e => {
+    const c = e.target.closest('[data-ocancel]');
+    if (!c) return;
+    if (!await confirmBox('Cancel this order?', 'Cancel order', true)) return;
+    try { await api.del(`/api/calendars/${id}/print-orders/${c.dataset.ocancel}`); toast('Order cancelled.'); drawOrderCard(box); }
+    catch (err) { fail(err); }
+  };
+}
+
+// The Owner page's list of print orders, with a button to make each one's PDF.
+async function drawOwnerOrders() {
+  const box = $('#orders');
+  if (!box) return;
+  let data;
+  try { data = await api.get('/api/owner/orders'); } catch (err) { box.innerHTML = `<h2>Print orders</h2><p class="error">${esc(err.message)}</p>`; return; }
+  let show = 'open';
+  const when = s => new Date(s.replace(' ', 'T') + 'Z').toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const isOpen = o => o.status === 'new' || o.status === 'printed' || (o.status === 'delivered' && !o.paid);
+  const draw = () => {
+    const list = data.orders.filter(o => show === 'all' || isOpen(o));
+    const copies = list.filter(o => o.status === 'new').reduce((n, o) => n + o.copies, 0);
+    box.innerHTML = `<h2>Print orders</h2>
+      <p class="small muted">${data.public
+        ? 'Ordering is <strong>on</strong> for everyone. To hide it again, set <strong>PRINT_ORDERS</strong> to <strong>off</strong> in Render → Environment.'
+        : 'Ordering is <strong>off</strong>: only you can see the order button (on any calendar\'s Print / PDF tab), so you can try it out. To open it to everyone, set <strong>PRINT_ORDERS</strong> to <strong>on</strong> in Render → Environment. You can also set <strong>PRINT_PRICE</strong> (e.g. "$30 per calendar") and <strong>PRINT_AREA</strong> (e.g. "Indianapolis area").'}</p>
+      <div class="toolbar acct-tools"><div class="seg" role="group" aria-label="Show">
+        <button data-oshow="open" class="${show === 'open' ? 'active' : ''}">To do</button>
+        <button data-oshow="all" class="${show === 'all' ? 'active' : ''}">All</button></div>
+        ${copies ? `<span class="small"><strong>${copies}</strong> cop${copies === 1 ? 'y' : 'ies'} waiting to be printed</span>` : ''}</div>
+      ${list.length ? `<div class="order-list">${list.map(o => `<div class="order-item st-${o.status}">
+        <div class="order-main">
+          <div><strong>#${o.id} · ${esc(o.name)}</strong> <span class="muted small">${when(o.created_at)}</span></div>
+          <div>${o.copies} × <strong>${esc(o.title || '(calendar deleted)')}</strong> ${o.year}${o.include_cover ? ' <span class="muted small">with cover</span>' : ''}</div>
+          <div class="small">${o.fulfillment === 'delivery' ? `🚗 Deliver to: ${esc(o.address)}` : '🏠 Pickup'}</div>
+          <div class="small">${o.phone ? `<a href="tel:${esc(o.phone)}">${esc(o.phone)}</a> · ` : ''}<a href="mailto:${esc(o.email)}">${esc(o.email)}</a></div>
+          ${o.notes ? `<div class="small order-notes">“${esc(o.notes)}”</div>` : ''}
+        </div>
+        <div class="order-side">
+          <select data-ostatus="${o.id}" aria-label="Status of order ${o.id}">${['new', 'printed', 'delivered', 'cancelled'].map(s =>
+            `<option value="${s}" ${s === o.status ? 'selected' : ''}>${{ new: 'New', printed: 'Printed', delivered: 'Delivered', cancelled: 'Cancelled' }[s]}</option>`).join('')}</select>
+          <label class="check"><input type="checkbox" data-opaid="${o.id}" ${o.paid ? 'checked' : ''}> <span>Paid</span></label>
+          ${o.title ? `<button class="primary" data-opdf="${o.id}">Download PDF</button>` : ''}
+          <div class="small" data-oprog="${o.id}"></div>
+        </div></div>`).join('')}</div>`
+        : `<p class="muted">${show === 'open' ? 'Nothing to do right now.' : 'No orders yet.'}</p>`}`;
+  };
+  const update = async (oid, change) => {
+    try {
+      const { order } = await api.patch(`/api/owner/orders/${oid}`, change);
+      Object.assign(data.orders.find(o => o.id === order.id), order);
+      draw();
+    } catch (err) { fail(err); draw(); }
+  };
+  box.onchange = e => {
+    if (e.target.dataset.ostatus) update(e.target.dataset.ostatus, { status: e.target.value });
+    if (e.target.dataset.opaid) update(e.target.dataset.opaid, { paid: e.target.checked });
+  };
+  box.onclick = async e => {
+    const sb = e.target.closest('[data-oshow]');
+    if (sb) { show = sb.dataset.oshow; draw(); return; }
+    const pb = e.target.closest('[data-opdf]');
+    if (!pb) return;
+    const oid = Number(pb.dataset.opdf), prog = $(`[data-oprog="${oid}"]`, box);
+    pb.disabled = true;
+    try {
+      const d = await api.get(`/api/owner/orders/${oid}/calendar`);
+      const themes = {}; for (const t of d.themes) themes[t.month] = t;
+      const notes = {}; for (const n of d.notes) notes[n.month] = n.text;
+      const orderData = { calendar: d.calendar, year: d.year, events: d.events, themes, notes };
+      const { makePdf } = await import('./pdf.js');
+      const blob = await makePdf({ months: Array.from({ length: 12 }, (_, i) => i + 1), data: orderData, paperKey: d.calendar.paper,
+        cover: d.include_cover ? d.calendar.cover_template : null, onProgress: (n, t) => { prog.textContent = `Making page ${n} of ${t}…`; } });
+      const name = `Order ${oid} - ${d.calendar.title} ${d.year}`.replace(/[^\w .-]+/g, '').replace(/\s+/g, ' ').trim();
+      const url = URL.createObjectURL(blob);
+      prog.innerHTML = `<a class="btn" href="${url}" download="${esc(name)}.pdf" target="_blank" rel="noopener">Open PDF</a>`;
+    } catch (err) { prog.textContent = ''; fail(err); }
+    pb.disabled = false;
+  };
+  draw();
+}
+
 // ------------------------------------------------------------------ sharing the website itself
 
 // When the site is pinned to an iPhone's Home Screen there's no Safari Share button,
@@ -899,7 +1036,9 @@ function tabPrint(root) {
       <li>under <em>More settings</em>, turn on <strong>Background graphics</strong> so the colours print,</li>
       <li>click <strong>Print</strong> or <strong>Save</strong>.</li></ol></div>
   </div>
+  ${siteConfig.printOrders ? '<div class="card order-card" id="ordercard"></div>' : ''}
   <div class="print-grid" id="pgrid"></div>`;
+  if (siteConfig.printOrders) drawOrderCard($('#ordercard', root));
 
   function drawGrid() {
     const grid = $('#pgrid', root);
@@ -1306,7 +1445,8 @@ function viewPrivacy() {
       them your name and the calendar's name. If you set up a link for your phone's calendar app, anyone who has that link can see
       the birthdays and anniversaries in it, so only share it with family. The person who runs the site can see the list of
       accounts (each account's name, email address, when it was created and last used, and how many calendars and events it has),
-      so they can remove fake or robot accounts and keep the site running. They don't look inside your calendars, and they can technically
+      so they can remove fake or robot accounts and keep the site running. They don't look inside your calendars${siteConfig.printOrdersPublic
+        ? ' unless you order a printed copy: then they see that calendar, plus the name, phone number, email and address you give, to print and deliver it' : ''}, and they can technically
       reach the database that stores them, but will only look at it if it's needed to keep the site working or fix
       a problem, or if the law requires it. They may also keep private backup copies of the database, so calendars
       can be brought back if something goes wrong; backups are kept only as long as they're useful.</p>
@@ -1374,7 +1514,9 @@ async function viewOwner() {
       : `Backup emails are <strong>on (${esc(stats.backups)})</strong>; they're sent to the owner email. To stop them, set <strong>BACKUP_EMAILS</strong> to <strong>off</strong> in Render → Environment.`}</p>
     <a class="btn btn-primary" href="/api/owner/backup" download>Download backup now</a>
   </div>
+  <div class="card" style="margin-top:1rem" id="orders"><h2>Print orders</h2><p class="muted">Loading…</p></div>
   <div class="card" style="margin-top:1rem" id="accounts"><h2>Accounts</h2><p class="muted">Loading…</p></div>`;
+  drawOwnerOrders();
   drawAccounts();
 }
 

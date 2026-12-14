@@ -7,6 +7,7 @@ import { DEFAULT_HOLIDAYS, isHolidayId, isWedding } from '../public/js/lib/calen
 import { TEMPLATE_IDS, defaultTemplateFor } from '../public/js/lib/themes.js';
 import { parseCalendarWorkbook, parseEventsCsv, eventsToCsv, validDay } from './import.js';
 import { buildIcs } from './ics.js';
+import { orderRoutes } from './orders.js';
 import { sharingRoutes } from './sharing.js';
 import crypto from 'node:crypto';
 
@@ -262,6 +263,7 @@ export function calendarRouter(db) {
   });
 
   sharingRoutes(r, db, access);
+  orderRoutes(r, db, access);
 
   // ---- phone calendars (.ics)
   r.post('/:id/feed', async (req, res) => { // make (or replace) the private subscription link
