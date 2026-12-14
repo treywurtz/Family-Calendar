@@ -326,6 +326,10 @@ async function drawOrderCard(box, open = false) {
       ${open ? '' : '<button class="primary" id="oopen">Order a printed copy</button>'}</div>
     ${testNote}
     ${open ? `<form id="of" class="order-form" novalidate>
+      <div class="field zip-field"><label for="ozip">Your ZIP code</label>
+        <div class="row" style="align-items:center;gap:.6rem"><input id="ozip" inputmode="numeric" autocomplete="postal-code" maxlength="5" style="max-width:9rem" required>
+        <span class="small" id="ozipmsg"></span></div>
+        <div class="hint">Printed copies are only available nearby${siteConfig.printArea ? ` (${esc(siteConfig.printArea)})` : ''}.</div></div>
       <div class="row">
         <div class="field" style="flex:2 1 200px"><label for="oname">Your name</label><input id="oname" autocomplete="name" value="${esc(user?.name || '')}" required></div>
         <div class="field" style="flex:1 1 140px"><label for="ophone">Phone</label><input id="ophone" type="tel" autocomplete="tel" placeholder="So we can reach you"></div>
@@ -346,7 +350,26 @@ async function drawOrderCard(box, open = false) {
       <span>${day(o.created_at)} · ${o.year} · ${o.copies} cop${o.copies === 1 ? 'y' : 'ies'} · ${o.fulfillment === 'delivery' ? 'delivery' : 'pickup'}</span>
       <span class="badge st-${o.status}">${words[o.status] || o.status}</span>
       ${o.status === 'new' ? `<button class="link danger" data-ocancel="${o.id}">Cancel</button>` : ''}</li>`).join('')}</ul>` : ''}`;
-  $('#oopen', box)?.addEventListener('click', () => drawOrderCard(box, true).then(() => $('#oname', box)?.focus()));
+  $('#oopen', box)?.addEventListener('click', () => drawOrderCard(box, true).then(() => $('#ozip', box)?.focus()));
+  // Check the ZIP as soon as it's typed, so nobody far away fills in the whole form for nothing.
+  const zipInput = $('#ozip', box);
+  if (zipInput) {
+    let lastZip = '';
+    zipInput.addEventListener('input', async () => {
+      const zip = zipInput.value.replace(/\D/g, '').slice(0, 5);
+      zipInput.value = zip;
+      const msg = $('#ozipmsg', box);
+      if (zip.length < 5) { msg.textContent = ''; msg.className = 'small'; lastZip = ''; return; }
+      if (zip === lastZip) return;
+      lastZip = zip;
+      try {
+        const res = await api.get(`/api/calendars/${id}/print-zip?zip=${zip}`);
+        msg.textContent = res.ok ? '✓ We can do that' : res.reason;
+        msg.className = `small ${res.ok ? 'ok' : 'error'}`;
+        $('#osend', box).disabled = !res.ok;
+      } catch (err) { msg.textContent = err.message; msg.className = 'small error'; }
+    });
+  }
   $('#ocancelform', box)?.addEventListener('click', () => drawOrderCard(box));
   box.querySelectorAll('[name="ofull"]').forEach(rb => rb.onchange = () => { $('#oaddrbox', box).hidden = box.querySelector('[name="ofull"]:checked').value !== 'delivery'; });
   $('#of', box)?.addEventListener('submit', async e => {
@@ -356,7 +379,7 @@ async function drawOrderCard(box, open = false) {
       await api.post(`/api/calendars/${id}/print-orders`, {
         year: cal.year, copies: $('#ocopies', box).value, name: $('#oname', box).value, phone: $('#ophone', box).value,
         email: $('#oemail', box).value, fulfillment: box.querySelector('[name="ofull"]:checked').value,
-        address: $('#oaddr', box).value, notes: $('#onotes', box).value,
+        address: $('#oaddr', box).value, notes: $('#onotes', box).value, zip: $('#ozip', box).value,
       });
       toast('Order sent! Check your email for a copy.');
       drawOrderCard(box);
@@ -386,7 +409,10 @@ async function drawOwnerOrders() {
     box.innerHTML = `<h2>Print orders</h2>
       <p class="small muted">${data.public
         ? 'Ordering is <strong>on</strong> for everyone. To hide it again, set <strong>PRINT_ORDERS</strong> to <strong>off</strong> in Render → Environment.'
-        : 'Ordering is <strong>off</strong>: only you can see the order button (on any calendar\'s Print / PDF tab), so you can try it out. To open it to everyone, set <strong>PRINT_ORDERS</strong> to <strong>on</strong> in Render → Environment. You can also set <strong>PRINT_PRICE</strong> (e.g. "$30 per calendar") and <strong>PRINT_AREA</strong> (e.g. "Indianapolis area").'}</p>
+        : 'Ordering is <strong>off</strong>: only you can see the order button (on any calendar\'s Print / PDF tab), so you can try it out. To open it to everyone, set <strong>PRINT_ORDERS</strong> to <strong>on</strong> in Render → Environment. You can also set <strong>PRINT_PRICE</strong> (e.g. "$30 per calendar") and <strong>PRINT_AREA</strong> (e.g. "Indianapolis area").'}
+        ${data.homeZipSet
+          ? ` Orders are only taken from ZIP codes within about <strong>${data.miles} miles</strong> of yours (change with <strong>PRINT_MILES</strong>).`
+          : ' <strong>Set PRINT_HOME_ZIP</strong> to your ZIP code so orders are only taken nearby (about 20 miles; change with <strong>PRINT_MILES</strong>). Until then, any ZIP code is accepted.'}</p>
       <div class="toolbar acct-tools"><div class="seg" role="group" aria-label="Show">
         <button data-oshow="open" class="${show === 'open' ? 'active' : ''}">To do</button>
         <button data-oshow="all" class="${show === 'all' ? 'active' : ''}">All</button></div>
@@ -395,7 +421,7 @@ async function drawOwnerOrders() {
         <div class="order-main">
           <div><strong>#${o.id} · ${esc(o.name)}</strong> <span class="muted small">${when(o.created_at)}</span></div>
           <div>${o.copies} × <strong>${esc(o.title || '(calendar deleted)')}</strong> ${o.year}${o.include_cover ? ' <span class="muted small">with cover</span>' : ''}</div>
-          <div class="small">${o.fulfillment === 'delivery' ? `🚗 Deliver to: ${esc(o.address)}` : '🏠 Pickup'}</div>
+          <div class="small">${o.fulfillment === 'delivery' ? `🚗 Deliver to: ${esc(o.address)}` : '🏠 Pickup'}${o.zip ? ` · ZIP ${esc(o.zip)}${o.miles != null ? ` (about ${o.miles} mi)` : ''}` : ''}</div>
           <div class="small">${o.phone ? `<a href="tel:${esc(o.phone)}">${esc(o.phone)}</a> · ` : ''}<a href="mailto:${esc(o.email)}">${esc(o.email)}</a></div>
           ${o.notes ? `<div class="small order-notes">“${esc(o.notes)}”</div>` : ''}
         </div>

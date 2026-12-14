@@ -229,6 +229,7 @@ dialog .buttons { display: flex; justify-content: flex-end; gap: .5rem; margin-t
 .order-form .radios legend { font-weight: 600; margin-bottom: .4rem; padding: 0; }
 .order-form .radios .check { display: inline-flex; align-items: center; gap: .4rem; margin: 0; }
 .order-form .radios input { width: auto; margin: 0; }
+#ozipmsg.ok { color: var(--primary); font-weight: 600; }
 .order-mine { list-style: none; padding: 0; margin: .3rem 0 0; }
 .order-mine li { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; padding: .35rem 0; border-bottom: 1px solid var(--line); }
 .badge { font-size: .8rem; padding: .1rem .5rem; border-radius: 999px; background: #eef3ef; }

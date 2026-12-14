@@ -22,7 +22,9 @@ function client(base) {
 test('print orders: hidden until switched on, then order → owner prints → status', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fcm-ord-'));
   const db = await openDb({ url: `file:${path.join(dir, 't.db')}` });
-  const saved = { owner: process.env.OWNER_EMAIL, on: process.env.PRINT_ORDERS, price: process.env.PRINT_PRICE };
+  const saved = { owner: process.env.OWNER_EMAIL, on: process.env.PRINT_ORDERS, price: process.env.PRINT_PRICE, zip: process.env.PRINT_HOME_ZIP, miles: process.env.PRINT_MILES };
+  process.env.PRINT_HOME_ZIP = '46204'; // downtown Indianapolis
+  delete process.env.PRINT_MILES;
   process.env.OWNER_EMAIL = 'boss@x.com';
   delete process.env.PRINT_ORDERS;
   process.env.PRINT_PRICE = '$30 each';
@@ -37,7 +39,7 @@ test('print orders: hidden until switched on, then order → owner prints → st
     await stranger.call('POST', '/api/auth/signup', { email: 's@x.com', password: 'password1' });
     const { body: { id: calId } } = await mom.call('POST', '/api/calendars', { title: 'Mom Family', year: 2027 });
     await mom.call('POST', `/api/calendars/${calId}/events`, { month: 5, day: 2, name: "Grandma's", event_type: 'Birthday', year_started: 1950 });
-    const order = { copies: 2, name: 'Mom', phone: '555-1234', fulfillment: 'pickup', year: 2027 };
+    const order = { copies: 2, name: 'Mom', phone: '555-1234', fulfillment: 'pickup', year: 2027, zip: '46032' }; // Carmel, ~14 miles
 
     // ---- off: the public can't see or use it; the owner can (to try it out)
     assert.equal((await mom.call('GET', '/api/config')).body.printOrders, false);
@@ -54,6 +56,17 @@ test('print orders: hidden until switched on, then order → owner prints → st
     assert.equal((await mom.call('POST', `/api/calendars/${calId}/print-orders`, { ...order, copies: 0 })).status, 400);
     assert.equal((await mom.call('POST', `/api/calendars/${calId}/print-orders`, { ...order, name: '' })).status, 400);
     assert.equal((await mom.call('POST', `/api/calendars/${calId}/print-orders`, { ...order, fulfillment: 'delivery', address: '' })).status, 400);
+    // only nearby: Kokomo (~50 miles) is too far, a made-up ZIP is refused, and the quick check never gives the distance
+    const far = await mom.call('POST', `/api/calendars/${calId}/print-orders`, { ...order, zip: '46901' });
+    assert.equal(far.status, 400); assert.match(far.body.error, /only available nearby/);
+    assert.equal((await mom.call('POST', `/api/calendars/${calId}/print-orders`, { ...order, zip: '00000' })).status, 400);
+    assert.equal((await mom.call('POST', `/api/calendars/${calId}/print-orders`, { ...order, zip: '' })).status, 400);
+    assert.deepEqual((await mom.call('GET', `/api/calendars/${calId}/print-zip?zip=46032`)).body, { ok: true, reason: null });
+    const farCheck = (await mom.call('GET', `/api/calendars/${calId}/print-zip?zip=46901`)).body;
+    assert.equal(farCheck.ok, false); assert.ok(!('miles' in farCheck));
+    process.env.PRINT_MILES = '60';
+    assert.equal((await mom.call('GET', `/api/calendars/${calId}/print-zip?zip=46901`)).body.ok, true, 'PRINT_MILES widens the area');
+    delete process.env.PRINT_MILES;
     // can't order someone else's calendar
     assert.equal((await stranger.call('POST', `/api/calendars/${calId}/print-orders`, order)).status, 404);
     const placed = await mom.call('POST', `/api/calendars/${calId}/print-orders`, { ...order, fulfillment: 'delivery', address: '1 Main St, Town', notes: 'After 5pm' });
@@ -67,6 +80,8 @@ test('print orders: hidden until switched on, then order → owner prints → st
     const { orders } = (await boss.call('GET', '/api/owner/orders')).body;
     const o = orders.find(x => x.id === placed.body.id);
     assert.equal(o.title, 'Mom Family'); assert.equal(o.copies, 2); assert.equal(o.address, '1 Main St, Town'); assert.equal(o.paid, 0);
+    assert.equal(o.zip, '46032'); assert.equal(o.miles, 14);
+    assert.ok(!logs.some(l => l.includes('We got your calendar order') && l.includes('miles')), 'the customer\'s email never shows the distance');
     const data = (await boss.call('GET', `/api/owner/orders/${o.id}/calendar`)).body;
     assert.equal(data.year, 2027); assert.equal(data.events.length, 1); assert.ok(!('feed_token' in data.calendar));
     assert.equal((await mom.call('GET', `/api/owner/orders/${o.id}/calendar`)).status, 404);
@@ -84,7 +99,7 @@ test('print orders: hidden until switched on, then order → owner prints → st
     assert.ok(!(await boss.call('GET', '/api/owner/orders')).body.orders.some(x => x.email === 'mom@x.com'));
   } finally {
     console.log = origLog; server.close();
-    for (const [k, v] of [['OWNER_EMAIL', saved.owner], ['PRINT_ORDERS', saved.on], ['PRINT_PRICE', saved.price]]) {
+    for (const [k, v] of [['OWNER_EMAIL', saved.owner], ['PRINT_ORDERS', saved.on], ['PRINT_PRICE', saved.price], ['PRINT_HOME_ZIP', saved.zip], ['PRINT_MILES', saved.miles]]) {
       if (v === undefined) delete process.env[k]; else process.env[k] = v;
     }
   }

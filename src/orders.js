@@ -8,8 +8,30 @@
 // OFF for the public until PRINT_ORDERS=on is set in Render → Environment. While it's off,
 // only the owner sees the button (so they can try it out). Optional settings:
 //   PRINT_PRICE  e.g. "$30 per calendar"   PRINT_AREA  e.g. "Indianapolis area"
+//   PRINT_HOME_ZIP  the owner's ZIP code: orders are only taken from ZIP codes within
+//   PRINT_MILES (default 20, roughly a 20–30 minute drive) of it. Kept in Render, not in
+//   the code, so the owner's location isn't public."
 import { rateLimit } from 'express-rate-limit';
+import { createRequire } from 'node:module';
 import { sendMail } from './mailer.js';
+
+// The ZIP code list is big, so it's only loaded the first time someone checks a ZIP.
+let zipcodes;
+const zipLib = () => (zipcodes ||= createRequire(import.meta.url)('zipcodes'));
+const homeZip = () => String(process.env.PRINT_HOME_ZIP || '').trim().slice(0, 5);
+const maxMiles = () => Number(process.env.PRINT_MILES) || 20;
+/** How far a ZIP code is from the owner's, in miles (straight line). null = unknown ZIP. */
+export function zipCheck(zip) {
+  zip = String(zip || '').trim().slice(0, 5);
+  if (!homeZip()) return { ok: true, miles: null, checked: false };
+  if (!/^\d{5}$/.test(zip)) return { ok: false, reason: 'Please enter a 5-digit ZIP code.' };
+  const lib = zipLib();
+  if (!lib.lookup(zip)) return { ok: false, reason: 'We couldn\'t find that ZIP code.' };
+  if (!lib.lookup(homeZip())) return { ok: true, miles: null, checked: false }; // owner's setting is wrong: don't block anyone
+  const miles = lib.distance(zip, homeZip());
+  return miles <= maxMiles() ? { ok: true, miles, checked: true }
+    : { ok: false, miles, reason: `Sorry, printed copies are only available nearby for now (within about ${maxMiles()} miles${process.env.PRINT_AREA ? ` in the ${process.env.PRINT_AREA}` : ''}). You can still download the PDF and print it yourself.` };
+}
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 const baseUrl = req => (process.env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
@@ -25,7 +47,7 @@ export const ordersPublic = () => String(process.env.PRINT_ORDERS || 'off').trim
 export function printOrderConfig(user) {
   const show = ordersPublic() || isOwnerUser(user);
   return show
-    ? { printOrders: true, printOrdersPublic: ordersPublic(), printPrice: process.env.PRINT_PRICE || '', printArea: process.env.PRINT_AREA || '' }
+    ? { printOrders: true, printOrdersPublic: ordersPublic(), printPrice: process.env.PRINT_PRICE || '', printArea: process.env.PRINT_AREA || '', printZip: !!homeZip() }
     : { printOrders: false, printOrdersPublic: false };
 }
 
@@ -33,6 +55,7 @@ const clean = (v, max) => String(v ?? '').trim().slice(0, max);
 const orderText = o => [
   `Calendar: ${o.title} (${o.year})`,
   `Copies: ${o.copies}`,
+  o.zip ? `ZIP: ${o.zip}${o.miles != null ? ` (about ${o.miles} miles away)` : ''}` : '',
   `Name: ${o.name}`,
   `Phone: ${o.phone || '—'}`,
   `Email: ${o.email}`,
@@ -45,6 +68,16 @@ export function orderRoutes(r, db, access) {
   const perDay = rateLimit({ windowMs: 24 * 60 * 60 * 1000, limit: 10, keyGenerator: req => `order:${req.user?.id}`,
     standardHeaders: true, legacyHeaders: false, message: { error: 'That\'s a lot of orders for one day. Please get in touch instead.' } });
   const enabledFor = req => { if (!ordersPublic() && !isOwnerUser(req.user)) throw new HttpError(404, 'Not found.'); };
+
+  // Quick check while they fill in the form, so nobody far away fills in everything for nothing.
+  const zipChecks = rateLimit({ windowMs: 60 * 60 * 1000, limit: 40, keyGenerator: req => `zip:${req.user?.id}`,
+    standardHeaders: true, legacyHeaders: false, message: { error: 'Too many tries. Please try again later.' } });
+  r.get('/:id/print-zip', zipChecks, async (req, res) => {
+    enabledFor(req);
+    await access(req, 'view');
+    const c = zipCheck(req.query.zip);
+    res.json({ ok: c.ok, reason: c.reason || null }); // never the distance: that would give away where the owner lives
+  });
 
   r.get('/:id/print-orders', async (req, res) => {
     enabledFor(req);
@@ -68,6 +101,7 @@ export function orderRoutes(r, db, access) {
       address: clean(b.address, 300),
       notes: clean(b.notes, 1000),
       include_cover: cal.cover_template ? 1 : 0,
+      zip: clean(b.zip, 5),
     };
     if (!(o.copies >= 1 && o.copies <= 20)) throw new HttpError(400, 'Please choose between 1 and 20 copies.');
     if (o.year < 1900 || o.year > 2200) throw new HttpError(400, 'Please choose a year.');
@@ -75,11 +109,15 @@ export function orderRoutes(r, db, access) {
     if (!EMAIL_RE.test(o.email)) throw new HttpError(400, 'Please enter a valid email address.');
     if (!o.phone && !b.email) throw new HttpError(400, 'Please enter a phone number so you can be reached about pickup or delivery.');
     if (o.fulfillment === 'delivery' && o.address.length < 8) throw new HttpError(400, 'Please enter the delivery address.');
+    const area = zipCheck(o.zip);
+    if (!area.ok) throw new HttpError(400, area.reason);
+    o.miles = area.miles ?? null;
     const { lastInsertRowid: id } = await db.run(`INSERT INTO print_orders
-      (user_id, calendar_id, year, copies, name, phone, email, fulfillment, address, notes, include_cover)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-    [req.user.id, cal.id, o.year, o.copies, o.name, o.phone, o.email, o.fulfillment, o.fulfillment === 'delivery' ? o.address : '', o.notes, o.include_cover]);
+      (user_id, calendar_id, year, copies, name, phone, email, fulfillment, address, notes, include_cover, zip, miles)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    [req.user.id, cal.id, o.year, o.copies, o.name, o.phone, o.email, o.fulfillment, o.fulfillment === 'delivery' ? o.address : '', o.notes, o.include_cover, o.zip, o.miles]);
     const details = orderText({ ...o, title: cal.title });
+    const customerDetails = orderText({ ...o, miles: null, title: cal.title }); // no distance: it would hint where the owner lives
     const owner = process.env.OWNER_EMAIL?.trim();
     if (owner) {
       sendMail({ to: owner, subject: `New print order #${id}: ${cal.title}`,
@@ -87,7 +125,7 @@ export function orderRoutes(r, db, access) {
         .catch(err => console.error('Order email (owner) failed:', err.message));
     }
     sendMail({ to: o.email, subject: `We got your calendar order (#${id})`,
-      text: `Thanks for your order! Here's what you asked for:\n\n${details}\n\n`
+      text: `Thanks for your order! Here's what you asked for:\n\n${customerDetails}\n\n`
         + `You'll be contacted about payment and ${o.fulfillment === 'delivery' ? 'delivery' : 'pickup'}.`
         + `${process.env.PRINT_PRICE ? `\nPrice: ${process.env.PRINT_PRICE}` : ''}\n\n`
         + 'The calendar is printed the way it looks on the website when it\'s printed, so finish any changes soon.' })
@@ -116,7 +154,7 @@ export function ownerOrderRoutes(app, db) {
     owner(req);
     const orders = await db.all(`SELECT o.*, c.title, c.paper, c.cover_template FROM print_orders o
       LEFT JOIN calendars c ON c.id = o.calendar_id ORDER BY o.id DESC LIMIT 500`);
-    res.json({ orders, public: ordersPublic() });
+    res.json({ orders, public: ordersPublic(), homeZipSet: !!homeZip(), miles: maxMiles() });
   });
 
   app.patch('/api/owner/orders/:id', async (req, res) => {

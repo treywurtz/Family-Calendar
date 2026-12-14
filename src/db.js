@@ -125,6 +125,8 @@ const MIGRATIONS = [
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now')))`,
    `CREATE INDEX print_orders_user ON print_orders(user_id)`],
+  // 10 — the customer's ZIP code on print orders (orders are only taken near the owner)
+  [`ALTER TABLE print_orders ADD COLUMN zip TEXT NOT NULL DEFAULT ''`, `ALTER TABLE print_orders ADD COLUMN miles INTEGER`],
 ];
 
 // Rows come back as plain objects; ids as ordinary numbers.
