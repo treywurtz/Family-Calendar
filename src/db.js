@@ -143,6 +143,8 @@ const MIGRATIONS = [
   [`ALTER TABLE calendars ADD COLUMN cupcakes INTEGER NOT NULL DEFAULT 1`],
   // 13 — a small picture on each holiday (on unless switched off for a calendar)
   [`ALTER TABLE calendars ADD COLUMN holiday_icons INTEGER NOT NULL DEFAULT 1`],
+  // 14 — wedding rings in the box of every anniversary (on unless switched off for a calendar)
+  [`ALTER TABLE calendars ADD COLUMN rings INTEGER NOT NULL DEFAULT 1`],
 ];
 
 // Rows come back as plain objects; ids as ordinary numbers.

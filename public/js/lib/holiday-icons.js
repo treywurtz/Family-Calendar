@@ -111,3 +111,19 @@ export function holidayIconSvg(id) {
   return body ? `<svg viewBox="0 0 100 100" width="100" height="100">${body}</svg>` : '';
 }
 export const HOLIDAY_ICON_IDS = Object.keys(ICONS);
+
+/** Two gold wedding rings, one with a diamond: shown on anniversaries (and weddings) like the birthday cupcakes. */
+export const RING_SVG = `<svg viewBox="0 0 100 100" width="100" height="100">
+  <circle cx="38" cy="60" r="22" fill="none" stroke="#c9961a" stroke-width="9"/>
+  <circle cx="38" cy="60" r="22" fill="none" stroke="#f2c94c" stroke-width="5"/>
+  <circle cx="62" cy="58" r="22" fill="none" stroke="#c9961a" stroke-width="9"/>
+  <circle cx="62" cy="58" r="22" fill="none" stroke="#f2c94c" stroke-width="5"/>
+  <path d="M20 48 A22 22 0 0 1 38 38" stroke="#c9961a" stroke-width="9" fill="none"/>
+  <path d="M20 48 A22 22 0 0 1 38 38" stroke="#f2c94c" stroke-width="5" fill="none"/>
+  <path d="M50 70 A22 22 0 0 1 44 80" stroke="#fff6d6" stroke-width="2" fill="none" opacity=".8"/>
+  <path d="M30 44 A18 18 0 0 1 40 40" stroke="#fff6d6" stroke-width="2" fill="none" opacity=".8"/>
+  <path d="M62 36 L52 26 L56 18 H68 L72 26 Z" fill="#bfe9ff" stroke="#6fb6d9" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M52 26 H72 M56 18 L62 36 L68 18" stroke="#6fb6d9" stroke-width="1.5" fill="none"/>
+  <path d="M58 21 L60 23" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/>
+  <g fill="#ffd166"><path d="M84 18 l2 5 l5 2 l-5 2 l-2 5 l-2 -5 l-5 -2 l5 -2 Z"/><path d="M80 40 l1.2 3 l3 1.2 l-3 1.2 l-1.2 3 l-1.2 -3 l-3 -1.2 l3 -1.2 Z"/></g>
+</svg>`.replace(/\n\s*/g, '');

@@ -1,9 +1,9 @@
 // Draws one month page onto a canvas, matching the printed page (calendar.css) as closely
 // as possible. Used to make PDFs: drawing directly works the same on every browser,
 // including iPhone Safari, where "photographing" the web page lost its layout.
-import { MONTH_NAMES, monthGrid, weekdayHeaders, itemsForDate, cupcakeName } from './calendar-core.js';
+import { MONTH_NAMES, monthGrid, weekdayHeaders, itemsForDate, cupcakeName, hasAnniversary } from './calendar-core.js';
 import { cupcakeSvg, monthCupcakes, CUPCAKE_COUNT } from './cupcakes.js';
-import { holidayIconSvg } from './holiday-icons.js';
+import { holidayIconSvg, RING_SVG } from './holiday-icons.js';
 import { templateById, FONTS } from './themes.js';
 import { iconSvg } from './icons.js';
 import { backgroundArt, coverArt, coverLayout, coverAccent } from './render.js';
@@ -164,6 +164,7 @@ export async function drawMonthPage(ctx, { year, month, calendar, events, theme,
   const padX = 0.05 * u, padTop = 0.03 * u, padBottom = 0.04 * u;
   const cakeSize = 0.4 * u; // matches .cal-cupcake in calendar.css
   const cakes = calendar.cupcakes === 0 ? [] : await Promise.all(Array.from({ length: CUPCAKE_COUNT }, (_, n) => svgImage(cupcakeSvg(n))));
+  const ringImg = calendar.rings === 0 ? null : await svgImage(RING_SVG);
   const holImgs = {};
   if (calendar.holiday_icons !== 0) {
     const ids = new Set(weeks.flat().flatMap(cell => itemsForDate(cell, events, calendar.holidays).filter(it => it.kind === 'holiday').map(it => it.id)));
@@ -181,12 +182,13 @@ export async function drawMonthPage(ctx, { year, month, calendar, events, theme,
     ctx.fillText(String(cell.day), x + padX, y + padTop + px(11.5) * 0.9);
     const items = itemsForDate(cell, events, calendar.holidays, { hideNumbers: !!calendar.hide_numbers });
     if (!items.length) return;
-    // pictures in the top-right corner: the holiday's, then the birthday cupcake (matches .cal-pics)
+    // pictures in the top-right corner: the holiday's, the birthday cupcake, then anniversary rings (matches .cal-pics)
     const pics = [];
     const holId = calendar.holiday_icons === 0 ? null : items.find(it => it.kind === 'holiday' && holidayIconSvg(it.id))?.id;
     if (holId) pics.push(holImgs[holId]);
     const who = cakes.length ? cupcakeName(items) : null;
     if (who !== null) pics.push(cakes[cakeOf.get(who)]);
+    if (ringImg && hasAnniversary(items)) pics.push(ringImg);
     if (pics.length) {
       ctx.globalAlpha = cell.inMonth ? 1 : 0.55;
       let px0 = x + colW - padX + 0.02 * u;

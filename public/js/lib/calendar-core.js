@@ -176,6 +176,11 @@ export function cupcakeName(items) {
   return b ? b.name || b.text : null;
 }
 
+/** Does this day's box get wedding rings? (an anniversary or wedding, not one marked "in loving memory") */
+export function hasAnniversary(items) {
+  return items.some(it => it.kind === 'event' && !it.memory && /^(anniversary|wedding)$/i.test((it.type || '').trim()));
+}
+
 export function itemsForDate(cell, events, enabledHolidays, { hideNumbers = false } = {}) {
   const memorial = [], others = [];
   for (const ev of events) {

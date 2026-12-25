@@ -155,3 +155,17 @@ test('every built-in holiday has a picture, and holiday items say which holiday 
   const items = itemsForDate({ year: 2027, month: 3, day: 17 }, [], ['st-patricks-day']);
   assert.deepEqual(items.map(i => i.id), ['st-patricks-day']);
 });
+
+test('wedding rings go on anniversaries and weddings (not birthdays, not "in loving memory")', async () => {
+  const { itemsForDate, hasAnniversary } = await import('../public/js/lib/calendar-core.js');
+  const { RING_SVG } = await import('../public/js/lib/holiday-icons.js');
+  const cell = { year: 2027, month: 6, day: 1 };
+  const ev = o => ({ month: 6, day: 1, ...o });
+  assert.equal(hasAnniversary(itemsForDate(cell, [ev({ name: 'Ann and Bob\'s', event_type: 'Wedding', year_started: 2000 })], [])), true);
+  assert.equal(hasAnniversary(itemsForDate(cell, [ev({ name: 'Ann and Bob\'s', event_type: 'Wedding', year_started: 2027 })], [])), true, 'the wedding year itself');
+  assert.equal(hasAnniversary(itemsForDate(cell, [ev({ name: 'Mom and Dad\'s', event_type: 'Anniversary', year_started: 1990 })], [])), true);
+  assert.equal(hasAnniversary(itemsForDate(cell, [ev({ name: 'Sam\'s', event_type: 'Birthday' })], [])), false);
+  assert.equal(hasAnniversary(itemsForDate(cell, [ev({ name: 'Gran and Pop\'s', event_type: 'Anniversary', in_memory: 1 })], [])), false);
+  assert.match(RING_SVG, /^<svg viewBox="0 0 100 100" width="100" height="100">/);
+  assert.ok(!RING_SVG.includes('xmlns'));
+});
