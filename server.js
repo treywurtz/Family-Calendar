@@ -124,6 +124,14 @@ export function createApp({ db, production = process.env.NODE_ENV === 'productio
     res.type('html').send(indexTemplate.replaceAll('__BASE_URL__', base.replace(/[<>"]/g, '')));
   };
   app.get(['/', '/index.html'], sendIndex);
+  // For search engines: everything public may be read; the API and account pages aren't worth indexing.
+  const siteBase = req => (process.env.PUBLIC_URL || `${production ? 'https' : req.protocol}://${req.get('host')}`).replace(/\/+$/, '').replace(/[<>"]/g, '');
+  app.get('/robots.txt', (req, res) => {
+    res.type('text/plain').send(`User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /feed/\n\nSitemap: ${siteBase(req)}/sitemap.xml\n`);
+  });
+  app.get('/sitemap.xml', (req, res) => {
+    res.type('application/xml').send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url><loc>${siteBase(req)}/</loc><changefreq>monthly</changefreq></url>\n</urlset>\n`);
+  });
   app.use(express.static(path.join(root, 'public'), {
     index: false,
     extensions: ['html'],

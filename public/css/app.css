@@ -80,6 +80,18 @@ input[type=checkbox] { width: auto; accent-color: var(--primary); transform: sca
 .hero { display: grid; grid-template-columns: 1.2fr 1fr; gap: 2rem; align-items: center; padding: 1rem 0 2rem; }
 .hero h1 { font-size: clamp(2rem, 4vw, 2.8rem); }
 .hero .lead { font-size: 1.15rem; color: #44444e; }
+.seo-intro { max-width: 46rem; }
+.seo-intro .loading { margin-top: 1.5rem; }
+.landing-more { max-width: 62rem; margin: 0 auto 2rem; }
+.landing-more h2 { margin-top: 2.2rem; }
+.steps { padding-left: 1.3rem; display: grid; gap: .5rem; font-size: 1.05rem; }
+.feature-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1rem; }
+.feature-grid > div { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: .9rem 1rem; }
+.feature-grid h3 { font-size: 1.05rem; margin: 0 0 .3rem; }
+.feature-grid p { margin: 0; color: #44444e; }
+.faq dt { font-weight: 700; margin-top: 1rem; }
+.faq dd { margin: .25rem 0 0; color: #44444e; }
+.landing-cta { text-align: center; margin-top: 2rem; }
 .hero ul { padding-left: 1.2rem; } .hero li { margin-bottom: .35rem; }
 .hero-art { width: 100%; border-radius: var(--radius); box-shadow: var(--shadow); background: #fff; overflow: hidden; }
 .auth { max-width: 420px; margin: 1rem auto; }

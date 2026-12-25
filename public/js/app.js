@@ -216,6 +216,32 @@ function viewLanding() {
          <a href="#/login" class="btn big" style="margin-left:.4rem">Log in</a></p>
     </div>
     <div class="hero-art" id="demo"></div>
+  </section>
+  <section class="landing-more">
+    <h2>How it works</h2>
+    <ol class="steps">
+      <li><strong>Add your family once.</strong> Type in everyone's birthdays and anniversaries, or upload the Excel family calendar.</li>
+      <li><strong>Pick a theme for each month.</strong> Snowflakes in January, hearts in February, pumpkins in October, and dozens more.</li>
+      <li><strong>Print it or save it as a PDF.</strong> One month or the whole year, with an optional cover page with your family's name.</li>
+    </ol>
+    <h2>Made for families</h2>
+    <div class="feature-grid">
+      <div><h3>🧁 A cupcake on every birthday</h3><p>Colorful cupcakes, all different, so birthdays stand out on the wall.</p></div>
+      <div><h3>💍 Anniversaries that count up</h3><p>Add the wedding year and it shows "1st Anniversary", "2nd Anniversary"… every year after.</p></div>
+      <div><h3>😇 Remember loved ones</h3><p>Keep a grandparent's birthday on the calendar with a small golden halo above their name.</p></div>
+      <div><h3>👨‍👩‍👧 Share with family</h3><p>Invite family to see or help update the calendar, so nobody's birthday gets missed.</p></div>
+      <div><h3>📱 On your phone too</h3><p>Add everyone's birthdays to your phone's calendar, with the right age each year.</p></div>
+      <div><h3>🎁 A gift people use every day</h3><p>Print one for the grandparents. It's the present that gets hung up and looked at all year.</p></div>
+    </div>
+    <h2>Questions</h2>
+    <dl class="faq">
+      <dt>Is it really free?</dt><dd>Yes. Making, printing and saving calendars is free, with no ads.</dd>
+      <dt>Do I have to type everyone in again next year?</dt><dd>No. Your family is saved, so next year's calendar is ready the moment you switch the year, with every age updated.</dd>
+      <dt>Can I print it at home?</dt><dd>Yes. Each month prints on a regular 8.5 × 11 inch page (or A4 / Legal), and you can save it as a PDF to print anywhere.</dd>
+      <dt>Does it work on an iPhone?</dt><dd>Yes. Tap <strong>Download PDF</strong>, then use the Share button to print it, save it to Files or send it to family.</dd>
+      <dt>Can I make different calendars for different sides of the family?</dt><dd>Yes. Make as many calendars as you like, each with its own people and themes.</dd>
+    </dl>
+    <p class="landing-cta"><a href="#/signup" class="btn btn-primary big">Make your calendar, it's free</a></p>
   </section>`;
   const demo = $('#demo');
   demo.innerHTML = paperHtml(5, { width: demo.clientWidth, data: demoData() });
