@@ -198,7 +198,8 @@ dialog .buttons { display: flex; justify-content: flex-end; gap: .5rem; margin-t
 /* ---- footer, privacy page, owner page */
 .site-footer { text-align: center; color: var(--muted); font-size: .85rem; padding: 1.5rem 1rem calc(2rem + env(safe-area-inset-bottom)); }
 .site-footer a { color: var(--muted); }
-.hide-all { margin: .2rem 0 .8rem; }
+.cal-switches { display: flex; flex-wrap: wrap; gap: .2rem 1.6rem; margin: .2rem 0 .8rem; }
+.hide-all { margin: 0; }
 .hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
 .acct-tools { flex-wrap: wrap; gap: .5rem; }
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }

@@ -1,6 +1,7 @@
 // Builds the HTML for one printable month page. The same markup is used for the
 // on-screen preview and for printing / saving as PDF.
-import { MONTH_NAMES, monthGrid, weekdayHeaders, itemsForDate, titleScale } from './calendar-core.js';
+import { MONTH_NAMES, monthGrid, weekdayHeaders, itemsForDate, titleScale, cupcakeName } from './calendar-core.js';
+import { cupcakeSvg, monthCupcakes } from './cupcakes.js';
 import { templateById, FONTS } from './themes.js';
 import { iconSvg } from './icons.js';
 
@@ -97,13 +98,18 @@ export function renderMonthPage({ year, month, calendar, events, theme, notes = 
   const weeks = monthGrid(year, month, calendar.week_start);
   const head = weekdayHeaders(calendar.week_start).map(d => `<div class="cal-dow">${d}</div>`).join('');
 
+  // each birthday this month gets its own cupcake design where possible
+  const cakeOf = calendar.cupcakes === 0 ? new Map() : monthCupcakes(weeks.flat()
+    .map(cell => cupcakeName(itemsForDate(cell, events, calendar.holidays))).filter(n => n !== null));
   let cells = '';
   weeks.forEach((week, w) => {
     week.forEach((cell, i) => {
       if (w === 5 && i >= 2) return; // the notes box takes the rest of the last row
       const items = itemsForDate(cell, events, calendar.holidays, { hideNumbers: !!calendar.hide_numbers });
       const cls = ['cal-day', cell.inMonth ? '' : 'other', w % 2 ? 'band' : ''].filter(Boolean).join(' ');
-      cells += `<div class="${cls}"><div class="cal-num">${cell.day}</div><div class="cal-items">${items.map(it =>
+      const who = calendar.cupcakes === 0 ? null : cupcakeName(items);
+      const cake = who !== null ? `<span class="cal-cupcake" aria-hidden="true">${cupcakeSvg(cakeOf.get(who))}</span>` : '';
+      cells += `<div class="${cls}"><div class="cal-top"><div class="cal-num">${cell.day}</div>${cake}</div><div class="cal-items">${items.map(it =>
         `<div class="cal-item ${it.kind}${it.memory ? ' memory' : ''}${it.type ? ` t-${esc(it.type.replace(/[^a-z]/g, ''))}` : ''}">${it.memory ? '<span class="halo" role="img" aria-label="In loving memory"></span>' : ''}${esc(it.text)}</div>`).join('')}</div></div>`;
     });
   });

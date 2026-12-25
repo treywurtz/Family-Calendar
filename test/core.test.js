@@ -114,3 +114,31 @@ test('"Hide all ages" removes every number but keeps the event (weddings still s
   assert.deepEqual(itemsForDate(cell, events, []).map(i => i.text), ["Sam's 37th Birthday", "Ann and Bob's 27th Anniversary"]);
   assert.deepEqual(itemsForDate(cell, events, [], { hideNumbers: true }).map(i => i.text), ["Sam's Birthday", "Ann and Bob's Anniversary"]);
 });
+
+test('cupcakes: only living people\'s birthdays get one, and each person always gets the same design', async () => {
+  const { itemsForDate, cupcakeName } = await import('../public/js/lib/calendar-core.js');
+  const { cupcakeFor, cupcakeSvg, CUPCAKE_COUNT } = await import('../public/js/lib/cupcakes.js');
+  const cell = { year: 2027, month: 3, day: 4 };
+  const ev = (o) => ({ month: 3, day: 4, ...o });
+  assert.equal(cupcakeName(itemsForDate(cell, [ev({ name: "Sam's", event_type: 'Birthday', year_started: 1990 })], [])), "Sam's");
+  assert.equal(cupcakeName(itemsForDate(cell, [ev({ name: "Ann's", event_type: 'Wedding', year_started: 2000 })], [])), null);
+  assert.equal(cupcakeName(itemsForDate(cell, [ev({ name: "Grandpa's", event_type: 'Birthday', in_memory: 1 })], [])), null, 'no cupcake for someone who has passed');
+  assert.equal(cupcakeName(itemsForDate(cell, [ev({ name: "Grandpa's", event_type: 'Birthday', in_memory: 1 }), ev({ name: "Kid's", event_type: 'Birthday' })], [])), "Kid's");
+  assert.equal(cupcakeFor("Sam's"), cupcakeFor("Sam's"));
+  const designs = new Set(["Robert's", "Megan's", "Sam's", "Ann's", "Jo's", "Pam's", "Lee's", "Max's", "Zoe's", "Eli's"].map(cupcakeFor));
+  assert.ok(designs.size >= 5, 'different people get different cupcakes');
+  for (let n = 0; n < CUPCAKE_COUNT; n++) {
+    const svg = cupcakeSvg(n);
+    assert.match(svg, /^<svg viewBox="0 0 100 100" width="100" height="100">/);
+    assert.equal((svg.match(/xmlns=/g) || []).length, 0, 'the PDF drawer adds xmlns itself');
+  }
+});
+
+test('cupcakes: a month\'s birthdays get different designs where possible', async () => {
+  const { monthCupcakes, cupcakeFor } = await import('../public/js/lib/cupcakes.js');
+  const names = ["Morgan's", "Noel's", "Oakley's", "Parker's", "Quinn's", "Reese's", "Sage's", "Uma's"];
+  const m = monthCupcakes(names);
+  assert.equal(new Set(m.values()).size, 8, 'eight birthdays, eight designs');
+  assert.equal(m.get(names[0]), cupcakeFor(names[0]), 'the first person keeps their own design');
+  assert.equal(monthCupcakes([...names, "Val's"]).size, 9, 'a ninth birthday still gets one (designs repeat after 8)');
+});

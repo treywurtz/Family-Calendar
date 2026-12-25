@@ -139,6 +139,8 @@ const MIGRATIONS = [
    `INSERT INTO print_order_items (order_id, calendar_id, title, copies, include_cover)
       SELECT o.id, o.calendar_id, COALESCE(c.title, ''), o.copies, o.include_cover FROM print_orders o LEFT JOIN calendars c ON c.id = o.calendar_id`,
    `ALTER TABLE print_orders ADD COLUMN ship_estimate REAL`],
+  // 12 — a cupcake in the box of every birthday (on unless switched off for a calendar)
+  [`ALTER TABLE calendars ADD COLUMN cupcakes INTEGER NOT NULL DEFAULT 1`],
 ];
 
 // Rows come back as plain objects; ids as ordinary numbers.

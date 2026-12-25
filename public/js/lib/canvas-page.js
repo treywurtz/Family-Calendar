@@ -1,7 +1,8 @@
 // Draws one month page onto a canvas, matching the printed page (calendar.css) as closely
 // as possible. Used to make PDFs: drawing directly works the same on every browser,
 // including iPhone Safari, where "photographing" the web page lost its layout.
-import { MONTH_NAMES, monthGrid, weekdayHeaders, itemsForDate } from './calendar-core.js';
+import { MONTH_NAMES, monthGrid, weekdayHeaders, itemsForDate, cupcakeName } from './calendar-core.js';
+import { cupcakeSvg, monthCupcakes, CUPCAKE_COUNT } from './cupcakes.js';
 import { templateById, FONTS } from './themes.js';
 import { iconSvg } from './icons.js';
 import { backgroundArt, coverArt, coverLayout, coverAccent } from './render.js';
@@ -160,16 +161,27 @@ export async function drawMonthPage(ctx, { year, month, calendar, events, theme,
   });
   // days
   const padX = 0.05 * u, padTop = 0.03 * u, padBottom = 0.04 * u;
+  const cakeSize = 0.4 * u; // matches .cal-cupcake in calendar.css
+  const cakes = calendar.cupcakes === 0 ? [] : await Promise.all(Array.from({ length: CUPCAKE_COUNT }, (_, n) => svgImage(cupcakeSvg(n))));
+  const cakeOf = cakes.length ? monthCupcakes(weeks.flat()
+    .map(cell => cupcakeName(itemsForDate(cell, events, calendar.holidays))).filter(n => n !== null)) : new Map();
   weeks.forEach((week, w) => week.forEach((cell, i) => {
     if (w === 5 && i >= 2) return;
     const x = i * colW, y = gridTop + headRowH + w * rowH;
     ctx.textAlign = 'left';
     ctx.font = `${cell.inMonth ? 700 : 600} ${px(11.5)}px ${BODY_FONT}`;
     ctx.fillStyle = cell.inMonth ? c.ink : '#a3a3ad';
-    const numH = px(11.5) * 1.1;
+    let numH = px(11.5) * 1.1;
     ctx.fillText(String(cell.day), x + padX, y + padTop + px(11.5) * 0.9);
     const items = itemsForDate(cell, events, calendar.holidays, { hideNumbers: !!calendar.hide_numbers });
     if (!items.length) return;
+    const who = cakes.length ? cupcakeName(items) : null;
+    if (who !== null) {
+      ctx.globalAlpha = cell.inMonth ? 1 : 0.55;
+      ctx.drawImage(cakes[cakeOf.get(who)], x + colW - padX - cakeSize + 0.02 * u, y + padTop - 0.01 * u, cakeSize, cakeSize);
+      ctx.globalAlpha = 1;
+      numH = Math.max(numH, cakeSize - 0.01 * u); // the events start below the cupcake
+    }
     // fit the events into the space under the number, shrinking the text if needed
     const boxTop = y + padTop + numH, boxH = rowH - padTop - numH - padBottom, boxW = colW - 2 * padX;
     let size = px(11), laid;

@@ -170,12 +170,18 @@ export function weekdayHeaders(weekStart = 'sunday') {
  * halo sits at the top of the box, clearly above their own name; then holidays, then
  * everyone else.
  */
+/** The person whose birthday gets a cupcake in this day's box (a living person's birthday), or null. */
+export function cupcakeName(items) {
+  const b = items.find(it => it.kind === 'event' && !it.memory && /^birthday$/i.test((it.type || '').trim()));
+  return b ? b.name || b.text : null;
+}
+
 export function itemsForDate(cell, events, enabledHolidays, { hideNumbers = false } = {}) {
   const memorial = [], others = [];
   for (const ev of events) {
     if (eventFallsOn(ev, cell.year, cell.month, cell.day)) {
       const text = eventLabel(hideNumbers ? { ...ev, hide_number: 1 } : ev, cell.year);
-      const item = { kind: 'event', type: (ev.event_type || '').toLowerCase(), text, memory: !!ev.in_memory };
+      const item = { kind: 'event', type: (ev.event_type || '').toLowerCase(), text, memory: !!ev.in_memory, name: ev.name || '' };
       (item.memory ? memorial : others).push(item);
     }
   }
