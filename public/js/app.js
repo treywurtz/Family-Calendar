@@ -145,6 +145,7 @@ function printMonths(months, data = cal, withCover = false) {
 
 const routes = [
   [/^\/?$/, () => (user ? go('#/calendars') : viewLanding())],
+  [/^\/how-it-works$/, () => viewLanding({ scrollToMore: true })],
   [/^\/login$/, () => viewAuth('login')],
   [/^\/signup$/, () => viewAuth('signup')],
   [/^\/forgot$/, () => viewForgot()],
@@ -199,7 +200,11 @@ function demoData() {
   };
 }
 
-function viewLanding() {
+function viewLanding({ scrollToMore = false } = {}) {
+  // Logged-in people (who reach this from the footer's "How it works") get a button back to their calendars instead of sign-up.
+  const cta = user
+    ? '<a href="#/calendars" class="btn btn-primary big">Go to my calendars</a>'
+    : '<a href="#/signup" class="btn btn-primary big">Make your calendar, it\'s free</a>';
   app.innerHTML = `
   <section class="hero">
     <div>
@@ -212,8 +217,7 @@ function viewLanding() {
         <li><strong>Print it or save it as a PDF</strong>, one month or the whole year</li>
         <li><strong>Already using the Excel calendar?</strong> Upload it and everything comes across.</li>
       </ul>
-      <p><a href="#/signup" class="btn btn-primary big">Make your calendar, it's free</a>
-         <a href="#/login" class="btn big" style="margin-left:.4rem">Log in</a></p>
+      <p>${cta}${user ? '' : '\n         <a href="#/login" class="btn big" style="margin-left:.4rem">Log in</a>'}</p>
     </div>
     <div class="hero-art" id="demo"></div>
   </section>
@@ -241,11 +245,12 @@ function viewLanding() {
       <dt>Does it work on an iPhone?</dt><dd>Yes. Tap <strong>Download PDF</strong>, then use the Share button to print it, save it to Files or send it to family.</dd>
       <dt>Can I make different calendars for different sides of the family?</dt><dd>Yes. Make as many calendars as you like, each with its own people and themes.</dd>
     </dl>
-    <p class="landing-cta"><a href="#/signup" class="btn btn-primary big">Make your calendar, it's free</a></p>
+    <p class="landing-cta">${cta}</p>
   </section>`;
   const demo = $('#demo');
   demo.innerHTML = paperHtml(5, { width: demo.clientWidth, data: demoData() });
   settle(demo);
+  if (scrollToMore) $('.landing-more')?.scrollIntoView();
 }
 
 function viewAuth(mode) {
