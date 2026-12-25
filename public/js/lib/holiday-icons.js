@@ -32,11 +32,8 @@ const ICONS = {
   'presidents-day': `<rect x="30" y="12" width="40" height="56" rx="3" fill="#1d2b4f"/><rect x="30" y="52" width="40" height="9" fill="#c8102e"/>
     <ellipse cx="50" cy="72" rx="40" ry="9" fill="#1d2b4f"/><path d="M42 22 L44.6 27.4 L50.5 28 L46 31.8 L47.4 37.6 L42 34.6 L36.6 37.6 L38 31.8 L33.5 28 L39.4 27.4 Z" fill="#f2c94c"/>`,
   'dst-start': clock(true),
-  'st-patricks-day': `<path d="M50 54 C46 70 44 82 36 92" stroke="#2f7d32" stroke-width="5" fill="none" stroke-linecap="round"/>
-    <g fill="#3cae4a"><path d="M50 52 C36 52 24 44 26 32 C28 22 40 22 44 30 C40 18 48 10 56 14 C62 18 60 28 52 34 Z"/>
-    <path d="M50 52 C64 52 76 44 74 32 C72 22 60 22 56 30 C60 18 52 10 44 14 C38 18 40 28 48 34 Z"/>
-    <path d="M50 52 C36 52 24 60 26 72 C28 82 40 82 44 74 C44 66 48 58 50 52 Z"/><path d="M50 52 C64 52 76 60 74 72 C72 82 60 82 56 74 C56 66 52 58 50 52 Z"/></g>
-    <circle cx="50" cy="50" r="5" fill="#2f7d32"/>`,
+  'st-patricks-day': `<path d="M50 50 C54 64 58 78 70 92" stroke="#2e7d32" stroke-width="6" fill="none" stroke-linecap="round"/>
+    <g transform="translate(50 47)"><g transform="rotate(-45)"><path d="M0 0 C-5 -5 -21 -12 -21 -26 C-21 -36 -9 -40 0 -30 C9 -40 21 -36 21 -26 C21 -12 5 -5 0 0 Z" fill="#43b04a"/><path d="M0 -3 L0 -27" stroke="#a8e6a1" stroke-width="2.2" stroke-linecap="round" opacity=".85"/></g><g transform="rotate(45)"><path d="M0 0 C-5 -5 -21 -12 -21 -26 C-21 -36 -9 -40 0 -30 C9 -40 21 -36 21 -26 C21 -12 5 -5 0 0 Z" fill="#3aa142"/><path d="M0 -3 L0 -27" stroke="#a8e6a1" stroke-width="2.2" stroke-linecap="round" opacity=".85"/></g><g transform="rotate(135)"><path d="M0 0 C-5 -5 -21 -12 -21 -26 C-21 -36 -9 -40 0 -30 C9 -40 21 -36 21 -26 C21 -12 5 -5 0 0 Z" fill="#43b04a"/><path d="M0 -3 L0 -27" stroke="#a8e6a1" stroke-width="2.2" stroke-linecap="round" opacity=".85"/></g><g transform="rotate(225)"><path d="M0 0 C-5 -5 -21 -12 -21 -26 C-21 -36 -9 -40 0 -30 C9 -40 21 -36 21 -26 C21 -12 5 -5 0 0 Z" fill="#3aa142"/><path d="M0 -3 L0 -27" stroke="#a8e6a1" stroke-width="2.2" stroke-linecap="round" opacity=".85"/></g><circle r="4.5" fill="#2e7d32"/></g>`,
   'april-fools-day': `<path d="M50 40 C40 20 22 14 10 22 C24 26 30 36 30 48 Z" fill="#e94b6a"/><path d="M50 40 C60 20 78 14 90 22 C76 26 70 36 70 48 Z" fill="#3b82c4"/>
     <path d="M50 40 C46 22 50 10 56 6 C58 20 58 30 52 42 Z" fill="#f2c94c"/><circle cx="10" cy="22" r="6" fill="#f2c94c"/><circle cx="90" cy="22" r="6" fill="#f2c94c"/><circle cx="57" cy="6" r="5" fill="#e94b6a"/>
     <path d="M26 46 Q50 40 74 46 L72 56 Q50 50 28 56 Z" fill="#8c5bd6"/><circle cx="50" cy="72" r="20" fill="#ffd9b0"/>
