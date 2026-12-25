@@ -755,6 +755,8 @@ function tabEvents(root) {
           <span><strong>Hide all ages</strong> <span class="muted small">(no numbers on any birthday or anniversary)</span></span></label>
         <label class="check hide-all"><input type="checkbox" id="ecupcakes" ${cal.calendar.cupcakes !== 0 ? 'checked' : ''}>
           <span><strong>Cupcakes on birthdays</strong> <span class="muted small">(a colorful cupcake in each birthday's box)</span></span></label>
+        <label class="check hide-all"><input type="checkbox" id="eholicons" ${cal.calendar.holiday_icons !== 0 ? 'checked' : ''}>
+          <span><strong>Pictures on holidays</strong> <span class="muted small">(a clover on St. Patrick's Day, fireworks on the Fourth…)</span></span></label>
       </div>
       <div class="month-strip with-all" id="emonths" role="group" aria-label="Show one month"></div>
       <div id="elist"></div>
@@ -875,6 +877,12 @@ function tabEvents(root) {
   });
   $('#ecancel', root).onclick = resetForm;
   $('#esearch', root).oninput = e => { filter = e.target.value; drawList(); };
+  $('#eholicons', root).onchange = async e => {
+    try {
+      cal.calendar = (await api.patch(`/api/calendars/${id}`, { holiday_icons: e.target.checked })).calendar;
+      toast(e.target.checked ? 'Holiday pictures added.' : 'Holiday pictures taken off.');
+    } catch (err) { e.target.checked = !e.target.checked; fail(err); }
+  };
   $('#ecupcakes', root).onchange = async e => {
     try {
       cal.calendar = (await api.patch(`/api/calendars/${id}`, { cupcakes: e.target.checked })).calendar;

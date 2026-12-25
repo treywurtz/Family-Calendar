@@ -129,12 +129,13 @@ export function calendarRouter(db) {
       holidays: b.holidays !== undefined ? JSON.stringify([...new Set(b.holidays)].filter(isHolidayId)) : cal.holidays,
       hide_numbers: b.hide_numbers !== undefined ? (b.hide_numbers ? 1 : 0) : cal.hide_numbers,
       cupcakes: b.cupcakes !== undefined ? (b.cupcakes ? 1 : 0) : cal.cupcakes,
+      holiday_icons: b.holiday_icons !== undefined ? (b.holiday_icons ? 1 : 0) : cal.holiday_icons,
       cover_template: b.cover_template !== undefined
         ? (b.cover_template && TEMPLATE_IDS.has(b.cover_template) ? b.cover_template : null) : cal.cover_template,
     };
     if (!yearOk(next.year)) throw bad('Please choose a year between 1900 and 2200.');
-    await db.run(`UPDATE calendars SET title = ?, year = ?, week_start = ?, paper = ?, holidays = ?, cover_template = ?, hide_numbers = ?, cupcakes = ?,
-      updated_at = datetime('now') WHERE id = ?`, [next.title, next.year, next.week_start, next.paper, next.holidays, next.cover_template, next.hide_numbers, next.cupcakes, cal.id]);
+    await db.run(`UPDATE calendars SET title = ?, year = ?, week_start = ?, paper = ?, holidays = ?, cover_template = ?, hide_numbers = ?, cupcakes = ?, holiday_icons = ?,
+      updated_at = datetime('now') WHERE id = ?`, [next.title, next.year, next.week_start, next.paper, next.holidays, next.cover_template, next.hide_numbers, next.cupcakes, next.holiday_icons, cal.id]);
     res.json({ calendar: shape({ ...(await db.get('SELECT * FROM calendars WHERE id = ?', [cal.id])), role: cal.role }) });
   });
 
@@ -156,7 +157,7 @@ export function calendarRouter(db) {
     const id = await db.tx(async t => {
       const newId = await createCalendar(t, req.user.id, { title: cal.role === 'owner' ? `${cal.title} (copy)` : cal.title, year: cal.year,
         week_start: cal.week_start, holidays: JSON.parse(cal.holidays), paper: cal.paper });
-      await t.run('UPDATE calendars SET cover_template = ?, hide_numbers = ?, cupcakes = ? WHERE id = ?', [cal.cover_template, cal.hide_numbers || 0, cal.cupcakes ?? 1, newId]);
+      await t.run('UPDATE calendars SET cover_template = ?, hide_numbers = ?, cupcakes = ?, holiday_icons = ? WHERE id = ?', [cal.cover_template, cal.hide_numbers || 0, cal.cupcakes ?? 1, cal.holiday_icons ?? 1, newId]);
       await t.run(`INSERT INTO events (calendar_id, month, day, year_started, hide_number, name, event_type, only_year, in_memory)
         SELECT ?, month, day, year_started, hide_number, name, event_type, only_year, in_memory FROM events WHERE calendar_id = ?`, [newId, cal.id]);
       await t.run(`UPDATE month_themes SET template_id = (SELECT o.template_id FROM month_themes o

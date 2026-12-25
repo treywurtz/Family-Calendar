@@ -142,3 +142,16 @@ test('cupcakes: a month\'s birthdays get different designs where possible', asyn
   assert.equal(m.get(names[0]), cupcakeFor(names[0]), 'the first person keeps their own design');
   assert.equal(monthCupcakes([...names, "Val's"]).size, 9, 'a ninth birthday still gets one (designs repeat after 8)');
 });
+
+test('every built-in holiday has a picture, and holiday items say which holiday they are', async () => {
+  const { HOLIDAYS, itemsForDate } = await import('../public/js/lib/calendar-core.js');
+  const { holidayIconSvg } = await import('../public/js/lib/holiday-icons.js');
+  for (const h of HOLIDAYS) {
+    const svg = holidayIconSvg(h.id);
+    assert.match(svg, /^<svg viewBox="0 0 100 100" width="100" height="100">/, h.id);
+    assert.ok(!svg.includes('xmlns'), 'the PDF drawer adds xmlns itself');
+  }
+  assert.equal(holidayIconSvg('not-a-holiday'), '');
+  const items = itemsForDate({ year: 2027, month: 3, day: 17 }, [], ['st-patricks-day']);
+  assert.deepEqual(items.map(i => i.id), ['st-patricks-day']);
+});

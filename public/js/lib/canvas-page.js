@@ -3,6 +3,7 @@
 // including iPhone Safari, where "photographing" the web page lost its layout.
 import { MONTH_NAMES, monthGrid, weekdayHeaders, itemsForDate, cupcakeName } from './calendar-core.js';
 import { cupcakeSvg, monthCupcakes, CUPCAKE_COUNT } from './cupcakes.js';
+import { holidayIconSvg } from './holiday-icons.js';
 import { templateById, FONTS } from './themes.js';
 import { iconSvg } from './icons.js';
 import { backgroundArt, coverArt, coverLayout, coverAccent } from './render.js';
@@ -163,6 +164,11 @@ export async function drawMonthPage(ctx, { year, month, calendar, events, theme,
   const padX = 0.05 * u, padTop = 0.03 * u, padBottom = 0.04 * u;
   const cakeSize = 0.4 * u; // matches .cal-cupcake in calendar.css
   const cakes = calendar.cupcakes === 0 ? [] : await Promise.all(Array.from({ length: CUPCAKE_COUNT }, (_, n) => svgImage(cupcakeSvg(n))));
+  const holImgs = {};
+  if (calendar.holiday_icons !== 0) {
+    const ids = new Set(weeks.flat().flatMap(cell => itemsForDate(cell, events, calendar.holidays).filter(it => it.kind === 'holiday').map(it => it.id)));
+    await Promise.all([...ids].filter(id => holidayIconSvg(id)).map(async id => { holImgs[id] = await svgImage(holidayIconSvg(id)); }));
+  }
   const cakeOf = cakes.length ? monthCupcakes(weeks.flat()
     .map(cell => cupcakeName(itemsForDate(cell, events, calendar.holidays))).filter(n => n !== null)) : new Map();
   weeks.forEach((week, w) => week.forEach((cell, i) => {
@@ -175,12 +181,18 @@ export async function drawMonthPage(ctx, { year, month, calendar, events, theme,
     ctx.fillText(String(cell.day), x + padX, y + padTop + px(11.5) * 0.9);
     const items = itemsForDate(cell, events, calendar.holidays, { hideNumbers: !!calendar.hide_numbers });
     if (!items.length) return;
+    // pictures in the top-right corner: the holiday's, then the birthday cupcake (matches .cal-pics)
+    const pics = [];
+    const holId = calendar.holiday_icons === 0 ? null : items.find(it => it.kind === 'holiday' && holidayIconSvg(it.id))?.id;
+    if (holId) pics.push(holImgs[holId]);
     const who = cakes.length ? cupcakeName(items) : null;
-    if (who !== null) {
+    if (who !== null) pics.push(cakes[cakeOf.get(who)]);
+    if (pics.length) {
       ctx.globalAlpha = cell.inMonth ? 1 : 0.55;
-      ctx.drawImage(cakes[cakeOf.get(who)], x + colW - padX - cakeSize + 0.02 * u, y + padTop - 0.01 * u, cakeSize, cakeSize);
+      let px0 = x + colW - padX + 0.02 * u;
+      for (const img of pics.reverse()) { px0 -= cakeSize; ctx.drawImage(img, px0, y + padTop - 0.01 * u, cakeSize, cakeSize); px0 -= 0.02 * u; }
       ctx.globalAlpha = 1;
-      numH = Math.max(numH, cakeSize - 0.01 * u); // the events start below the cupcake
+      numH = Math.max(numH, cakeSize - 0.01 * u); // the events start below the pictures
     }
     // fit the events into the space under the number, shrinking the text if needed
     const boxTop = y + padTop + numH, boxH = rowH - padTop - numH - padBottom, boxW = colW - 2 * padX;

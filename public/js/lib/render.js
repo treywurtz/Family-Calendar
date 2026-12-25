@@ -2,6 +2,7 @@
 // on-screen preview and for printing / saving as PDF.
 import { MONTH_NAMES, monthGrid, weekdayHeaders, itemsForDate, titleScale, cupcakeName } from './calendar-core.js';
 import { cupcakeSvg, monthCupcakes } from './cupcakes.js';
+import { holidayIconSvg } from './holiday-icons.js';
 import { templateById, FONTS } from './themes.js';
 import { iconSvg } from './icons.js';
 
@@ -108,8 +109,10 @@ export function renderMonthPage({ year, month, calendar, events, theme, notes = 
       const items = itemsForDate(cell, events, calendar.holidays, { hideNumbers: !!calendar.hide_numbers });
       const cls = ['cal-day', cell.inMonth ? '' : 'other', w % 2 ? 'band' : ''].filter(Boolean).join(' ');
       const who = calendar.cupcakes === 0 ? null : cupcakeName(items);
-      const cake = who !== null ? `<span class="cal-cupcake" aria-hidden="true">${cupcakeSvg(cakeOf.get(who))}</span>` : '';
-      cells += `<div class="${cls}"><div class="cal-top"><div class="cal-num">${cell.day}</div>${cake}</div><div class="cal-items">${items.map(it =>
+      const hol = calendar.holiday_icons === 0 ? '' : holidayIconSvg(items.find(it => it.kind === 'holiday' && holidayIconSvg(it.id))?.id);
+      const pics = (hol ? `<span class="cal-cupcake" aria-hidden="true">${hol}</span>` : '')
+        + (who !== null ? `<span class="cal-cupcake" aria-hidden="true">${cupcakeSvg(cakeOf.get(who))}</span>` : '');
+      cells += `<div class="${cls}"><div class="cal-top"><div class="cal-num">${cell.day}</div>${pics ? `<div class="cal-pics">${pics}</div>` : ''}</div><div class="cal-items">${items.map(it =>
         `<div class="cal-item ${it.kind}${it.memory ? ' memory' : ''}${it.type ? ` t-${esc(it.type.replace(/[^a-z]/g, ''))}` : ''}">${it.memory ? '<span class="halo" role="img" aria-label="In loving memory"></span>' : ''}${esc(it.text)}</div>`).join('')}</div></div>`;
     });
   });

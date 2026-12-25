@@ -185,6 +185,6 @@ export function itemsForDate(cell, events, enabledHolidays, { hideNumbers = fals
       (item.memory ? memorial : others).push(item);
     }
   }
-  const holidays = holidaysOn(cell.year, cell.month, cell.day, enabledHolidays).map(h => ({ kind: 'holiday', text: h.name }));
+  const holidays = holidaysOn(cell.year, cell.month, cell.day, enabledHolidays).map(h => ({ kind: 'holiday', text: h.name, id: h.id }));
   return [...memorial, ...holidays, ...others];
 }
