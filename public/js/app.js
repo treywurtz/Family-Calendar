@@ -741,6 +741,7 @@ function tabEvents(root) {
         <label class="check"><input type="checkbox" id="eh"> <span>Don't show the number (hide the age)</span></label>
         <label class="check" style="margin-top:.4rem"><input type="checkbox" id="emem"> <span>In loving memory (adds a little <span class="halo" aria-hidden="true"></span>halo)</span></label>
         <label class="check" style="margin-top:.4rem"><input type="checkbox" id="eo"> <span>Only this year (a one-time event in ${cal.year})</span></label>
+        <div id="eothers" class="also-add" hidden></div>
         <p class="small" style="margin:1rem 0 0">Shows as: <strong id="eprev">—</strong></p>
         <div class="error" id="eerr"></div>
         <div class="row"><button class="primary" id="esave">Add event</button><button type="button" id="ecancel" hidden>Cancel</button></div>
@@ -828,15 +829,59 @@ function tabEvents(root) {
     $('#ef', root).reset(); fillDays(); showCustom(); syncWedding();
     $('#ftitle', root).textContent = 'Add an event'; $('#esave', root).textContent = 'Add event';
     $('#ecancel', root).hidden = true; $('#eerr', root).textContent = '';
-    updatePreview(); drawList();
+    drawOthers(); updatePreview(); drawList();
   };
+  // "Also add to my other calendars": only for new events, and only calendars this person can change.
+  const alsoPicked = new Set();
+  let otherCals = [];
+  const drawOthers = () => {
+    const box = $('#eothers', root);
+    box.hidden = !otherCals.length || !!editing;
+    if (box.hidden) return;
+    const open = alsoPicked.size > 0 || box.dataset.open === '1';
+    box.innerHTML = `<label class="check"><input type="checkbox" id="ealso" ${open ? 'checked' : ''}> <span>Also add to my other calendars</span></label>
+      <div class="also-list" ${open ? '' : 'hidden'}>${otherCals.map(c => `<label class="check"><input type="checkbox" data-also="${c.id}" ${alsoPicked.has(c.id) ? 'checked' : ''}>
+        <span>${esc(c.title)}${c.role && c.role !== 'owner' ? ' <span class="muted small">(shared)</span>' : ''}</span></label>`).join('')}
+        <div class="hint">If it's already on one of these (same date and name), it won't be added twice.</div></div>`;
+  };
+  api.get('/api/calendars').then(({ calendars }) => {
+    otherCals = calendars.filter(c => c.id !== id && (!c.role || c.role === 'owner' || c.role === 'editor'));
+    drawOthers();
+  }).catch(() => { /* the box just stays hidden */ });
+  $('#eothers', root).addEventListener('change', e => {
+    if (e.target.id === 'ealso') {
+      $('#eothers', root).dataset.open = e.target.checked ? '1' : '';
+      if (!e.target.checked) alsoPicked.clear();
+      drawOthers();
+    } else if (e.target.dataset.also) {
+      const cid = Number(e.target.dataset.also);
+      if (e.target.checked) alsoPicked.add(cid); else alsoPicked.delete(cid);
+    }
+  });
+  /** Adds the same event to the other calendars that are ticked. Returns which were added and which already had it. */
+  const addToOthers = async body => {
+    const added = [], already = [], failed = [];
+    for (const c of otherCals.filter(x => alsoPicked.has(x.id))) {
+      try {
+        const { events } = await api.get(`/api/calendars/${c.id}`);
+        const same = events.some(x => x.month === body.month && x.day === body.day
+          && x.name.trim().toLowerCase() === body.name.trim().toLowerCase()
+          && (x.event_type || '').toLowerCase() === (body.event_type || '').toLowerCase());
+        if (same) { already.push(c.title); continue; }
+        await api.post(`/api/calendars/${c.id}/events`, body);
+        added.push(c.title);
+      } catch { failed.push(c.title); }
+    }
+    return { added, already, failed };
+  };
+
   const startEdit = ev => {
     editing = ev;
     f.m.value = ev.month; fillDays(); f.d.value = ev.day; f.n.value = ev.name; setType(ev.event_type || '');
     f.y.value = ev.year_started ?? ''; f.h.checked = !!ev.hide_number; f.o.checked = !!ev.only_year; f.mem.checked = !!ev.in_memory;
     syncWedding();
     $('#ftitle', root).textContent = 'Edit event'; $('#esave', root).textContent = 'Save changes';
-    $('#ecancel', root).hidden = false; updatePreview(); drawList();
+    $('#ecancel', root).hidden = false; drawOthers(); updatePreview(); drawList();
     $('#ef', root).closest('.card').scrollIntoView({ behavior: 'smooth', block: 'start' }); f.n.focus({ preventScroll: true });
   };
 
@@ -929,7 +974,14 @@ function tabEvents(root) {
         const { event } = await api.post(`/api/calendars/${id}/events`, body);
         cal.events.push(event);
         if (monthFilter) monthFilter = event.month; // show the month you just added to
-        toast(`Added ${eventLabel(event, cal.year)}.`);
+        let msg = `Added ${eventLabel(event, cal.year)}`;
+        if (alsoPicked.size) {
+          const { added, already, failed } = await addToOthers(body);
+          if (added.length) msg += `, also to ${added.join(', ')}`;
+          if (already.length) msg += `. Already on ${already.join(', ')}`;
+          if (failed.length) msg += `. Couldn't add to ${failed.join(', ')}`;
+          toast(`${msg}.`, failed.length > 0);
+        } else toast(`${msg}.`);
       }
       const keepMonth = f.m.value;
       resetForm(); f.m.value = keepMonth; fillDays(); f.n.focus();
