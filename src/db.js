@@ -145,6 +145,8 @@ const MIGRATIONS = [
   [`ALTER TABLE calendars ADD COLUMN holiday_icons INTEGER NOT NULL DEFAULT 1`],
   // 14 — wedding rings in the box of every anniversary (on unless switched off for a calendar)
   [`ALTER TABLE calendars ADD COLUMN rings INTEGER NOT NULL DEFAULT 1`],
+  // 15 — printed-copy ordering was taken off the site (owner's decision): remove its tables and any orders in them
+  [`DROP TABLE IF EXISTS print_order_items`, `DROP TABLE IF EXISTS print_orders`],
 ];
 
 // Rows come back as plain objects; ids as ordinary numbers.
