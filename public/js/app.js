@@ -246,6 +246,7 @@ function viewLanding({ scrollToMore = false } = {}) {
       <dt>Can I make different calendars for different sides of the family?</dt><dd>Yes. Make as many calendars as you like, each with its own people and themes.</dd>
     </dl>
     <p class="landing-cta">${cta}</p>
+    ${sponsorCard('home')}
   </section>`;
   const demo = $('#demo');
   demo.innerHTML = paperHtml(5, { width: demo.clientWidth, data: demoData() });
@@ -336,6 +337,39 @@ function viewReset(token) {
 }
 
 // ------------------------------------------------------------------ calendar list
+
+// ------------------------------------------------------------------ friend of the site: Decal Ranch
+// A free "ad" for a family member's shop (with permission; nobody pays for it). Shown on the Print / PDF tab,
+// at the bottom of the home page and as a footer link. SPONSOR=off in Render hides all three.
+const SPONSOR = {
+  name: 'Decal Ranch',
+  url: 'https://decalranch.com',
+  logo: 'https://decal-ranch.myshopify.com/cdn/shop/files/new_DR_logo.png?height=120&v=1785256795',
+  text: 'Tools for decal and tumbler crafters: tumbler stands, glue stands, an alignment assistant and more.',
+};
+const showSponsor = () => siteConfig.sponsor !== false;
+function sponsorCard(where) {
+  if (!showSponsor()) return '';
+  return `<aside class="sponsor sponsor-${where}" aria-label="A friend of the site">
+    <a class="sponsor-logo" href="${SPONSOR.url}" target="_blank" rel="noopener"><img src="${SPONSOR.logo}" alt="${SPONSOR.name}" referrerpolicy="no-referrer" loading="lazy"></a>
+    <div class="sponsor-body">
+      <div class="sponsor-tag">A family friend of the site</div>
+      <strong>${SPONSOR.name}</strong>
+      <p>${SPONSOR.text}</p>
+    </div>
+    <a class="btn sponsor-btn" href="${SPONSOR.url}" target="_blank" rel="noopener">Visit ${SPONSOR.name} ↗</a>
+  </aside>`;
+}
+// If the logo can't load (his store is down or it moved), hide just the picture.
+document.addEventListener('error', e => {
+  if (e.target.matches?.('.sponsor img')) e.target.closest('.sponsor-logo').hidden = true;
+}, true);
+function syncSponsorFooter() {
+  const link = document.getElementById('sponsor-footer');
+  if (link) link.hidden = !showSponsor();
+  const dot = document.getElementById('sponsor-footer-dot');
+  if (dot) dot.hidden = !showSponsor();
+}
 
 // ------------------------------------------------------------------ sharing the website itself
 
@@ -1003,6 +1037,7 @@ function tabPrint(root) {
     <p class="pro-print small"><strong>Want it printed professionally?</strong> Download the PDF, then upload it at
       <a href="https://www.office.fedex.com/default/copies.html" target="_blank" rel="noopener">FedEx Office ↗</a>.
       Pick your paper and binding (spiral binding works great for calendars), then pick it up at a store near you.</p>
+    ${sponsorCard('print')}
     <div class="print-help phone-only" style="margin-top:1rem"><strong>On an iPhone or iPad:</strong> tap <strong>Download PDF</strong>.
       When it's ready, tap <strong>Open PDF</strong>, then the <strong>Share</strong> button to print it, save it to Files, or send it to family.</div>
     <div class="print-help computer-only" style="margin-top:1rem"><strong>Download PDF</strong> saves a PDF file straight to your computer, one page per month.
@@ -1429,6 +1464,9 @@ function viewPrivacy() {
       <li><strong>Render</strong> runs the website (servers in the United States).</li>
       <li><strong>Turso</strong> stores the database (servers in the United States).</li>
       <li><strong>Brevo</strong> sends the site's emails. It receives the recipient's email address and the message.</li>
+      ${showSponsor() ? `<li><strong>Decal Ranch</strong> (a family friend of the site) has its logo shown on some pages. Your browser loads that
+        picture from Decal Ranch's online store, so the store can see that a visitor viewed it (like any website you visit), but nothing
+        about your account or calendars is shared. Nobody pays for this.</li>` : ''}
     </ul>
 
     <h2>Other people's information</h2>
@@ -1559,6 +1597,7 @@ async function loadConfig() {
   try { siteConfig = await api.get('/api/config'); } catch { /* keep defaults */ }
   const link = document.getElementById('contact-link');
   if (link && siteConfig.contactEmail) { link.href = `mailto:${siteConfig.contactEmail}`; link.hidden = false; }
+  syncSponsorFooter();
 }
 
 (async () => {

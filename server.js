@@ -27,7 +27,8 @@ export function createApp({ db, production = process.env.NODE_ENV === 'productio
         'script-src': ["'self'"],
         'style-src': ["'self'", "'unsafe-inline'"],
         'font-src': ["'self'"],
-        'img-src': ["'self'", 'data:', 'blob:'],
+        // decal-ranch.myshopify.com: the Decal Ranch logo on the "friend of the site" card
+        'img-src': ["'self'", 'data:', 'blob:', 'https://decal-ranch.myshopify.com'],
         'upgrade-insecure-requests': production ? [] : null,
       },
     },
@@ -58,7 +59,9 @@ export function createApp({ db, production = process.env.NODE_ENV === 'productio
   // Public settings the pages need (no secrets).
   const isOwner = req => Boolean(req.user && process.env.OWNER_EMAIL
     && req.user.email.toLowerCase() === process.env.OWNER_EMAIL.trim().toLowerCase());
-  app.get('/api/config', (req, res) => res.json({ contactEmail: process.env.CONTACT_EMAIL || null, owner: isOwner(req)}));
+  // SPONSOR=off in Render hides the Decal Ranch "friend of the site" card and footer link.
+  app.get('/api/config', (req, res) => res.json({ contactEmail: process.env.CONTACT_EMAIL || null, owner: isOwner(req),
+    sponsor: String(process.env.SPONSOR || 'on').trim().toLowerCase() !== 'off' }));
 
   // Owner-only numbers: totals only, never anyone's details.
   app.get('/api/owner/stats', async (req, res) => {

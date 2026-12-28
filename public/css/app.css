@@ -210,6 +210,16 @@ dialog .buttons { display: flex; justify-content: flex-end; gap: .5rem; margin-t
 /* ---- footer, privacy page, owner page */
 .site-footer { text-align: center; color: var(--muted); font-size: .85rem; padding: 1.5rem 1rem calc(2rem + env(safe-area-inset-bottom)); }
 .site-footer a { color: var(--muted); }
+.sponsor { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; margin-top: 1rem; padding: .9rem 1rem;
+  background: #fff; border: 1px solid var(--line); border-radius: 12px; }
+.sponsor-logo { flex: none; display: flex; align-items: center; }
+.sponsor-logo img { height: 48px; width: auto; max-width: 160px; object-fit: contain; display: block; }
+.sponsor-body { flex: 1 1 14rem; min-width: 0; }
+.sponsor-body strong { font-size: 1.05rem; }
+.sponsor-body p { margin: .15rem 0 0; color: #44444e; font-size: .95rem; }
+.sponsor-tag { font-size: .75rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.sponsor-btn { flex: none; }
+.sponsor-home { max-width: 40rem; margin: 2rem auto 0; }
 .pro-print { margin: 1rem 0 0; padding: .6rem .8rem; background: #f4f8f5; border-radius: 10px; }
 .also-add { margin-top: .4rem; }
 .also-list { margin: .3rem 0 0 1.7rem; display: grid; gap: .15rem; }
