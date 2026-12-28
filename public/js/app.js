@@ -44,25 +44,10 @@ function confirmBox(text, okLabel = 'OK', danger = false) {
     <button data-close="ok" class="${danger ? 'danger solid' : 'primary'}">${esc(okLabel)}</button></div>`);
 }
 
-/**
- * Deleting a calendar asks twice: "Are you sure?", then type the calendar's name.
- * Resolves true only if both are confirmed.
- */
-async function confirmDeleteCalendar(c) {
-  const shared = c.shared_count ? ` It's shared with ${c.shared_count} ${c.shared_count === 1 ? 'person' : 'people'}, and it will disappear for them too.` : ' If you\'ve shared it, it will disappear for them too.';
-  if (!await confirmBox(`<strong>Delete “${esc(c.title)}”?</strong><br><br>This removes the calendar and all of its events, themes and notes.${shared}
-    <br><br>It can't be undone.`, 'Yes, delete it', true)) return false;
-  const want = c.title.trim().toLowerCase();
-  return !!await dialog(`<h2>Are you completely sure?</h2>
-    <p>To confirm, type the calendar's name: <strong>${esc(c.title)}</strong></p>
-    <div class="field"><input id="delname" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Calendar name"></div>
-    <div class="buttons"><button data-close="cancel">Cancel</button>
-      <button data-close="ok" class="danger solid" id="delgo" disabled>Delete forever</button></div>`, d => {
-    const input = d.querySelector('#delname'), go = d.querySelector('#delgo');
-    input.addEventListener('input', () => { go.disabled = input.value.trim().toLowerCase() !== want; });
-    input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); if (!go.disabled) go.click(); } });
-    input.focus();
-  });
+/** Asks before deleting a calendar (used by My calendars and the Settings tab). */
+function confirmDeleteCalendar(c) {
+  return confirmBox(`<strong>Delete “${esc(c.title)}”?</strong><br><br>This removes the calendar and all of its events, themes and notes.
+    If you've shared it, it will disappear for them too.<br><br>It can't be undone.`, 'Yes, delete it', true);
 }
 
 function debounce(fn, ms) {
