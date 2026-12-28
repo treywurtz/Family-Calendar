@@ -360,9 +360,17 @@ function sponsorCard(where) {
     <a class="btn sponsor-btn" href="${SPONSOR.url}" target="_blank" rel="noopener">Visit ${SPONSOR.name} ↗</a>
   </aside>`;
 }
+/** The small one-line version, for the bottom of the Print / PDF tab. */
+function sponsorLine() {
+  if (!showSponsor()) return '';
+  return `<aside class="sponsor-line" aria-label="A friend of the site">
+    <a href="${SPONSOR.url}" target="_blank" rel="noopener"><span class="sponsor-logo"><img src="${SPONSOR.logo}" alt="" referrerpolicy="no-referrer" loading="lazy"></span>
+      <span>Friend of the site: <strong>${SPONSOR.name}</strong>, tools for decal and tumbler crafters ↗</span></a>
+  </aside>`;
+}
 // If the logo can't load (his store is down or it moved), hide just the picture.
 document.addEventListener('error', e => {
-  if (e.target.matches?.('.sponsor img')) e.target.closest('.sponsor-logo').hidden = true;
+  if (e.target.matches?.('.sponsor img, .sponsor-line img')) e.target.closest('.sponsor-logo').hidden = true;
 }, true);
 function syncSponsorFooter() {
   const link = document.getElementById('sponsor-footer');
@@ -1037,7 +1045,6 @@ function tabPrint(root) {
     <p class="pro-print small"><strong>Want it printed professionally?</strong> Download the PDF, then upload it at
       <a href="https://www.office.fedex.com/default/copies.html" target="_blank" rel="noopener">FedEx Office ↗</a>.
       Pick your paper and binding (spiral binding works great for calendars), then pick it up at a store near you.</p>
-    ${sponsorCard('print')}
     <div class="print-help phone-only" style="margin-top:1rem"><strong>On an iPhone or iPad:</strong> tap <strong>Download PDF</strong>.
       When it's ready, tap <strong>Open PDF</strong>, then the <strong>Share</strong> button to print it, save it to Files, or send it to family.</div>
     <div class="print-help computer-only" style="margin-top:1rem"><strong>Download PDF</strong> saves a PDF file straight to your computer, one page per month.
@@ -1046,7 +1053,8 @@ function tabPrint(root) {
       <li>under <em>More settings</em>, turn on <strong>Background graphics</strong> so the colours print,</li>
       <li>click <strong>Print</strong> or <strong>Save</strong>.</li></ol></div>
   </div>
-  <div class="print-grid" id="pgrid"></div>`;
+  <div class="print-grid" id="pgrid"></div>
+  ${sponsorLine()}`;
 
   function drawGrid() {
     const grid = $('#pgrid', root);

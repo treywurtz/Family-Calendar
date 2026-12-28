@@ -219,6 +219,10 @@ dialog .buttons { display: flex; justify-content: flex-end; gap: .5rem; margin-t
 .sponsor-body p { margin: .15rem 0 0; color: #44444e; font-size: .95rem; }
 .sponsor-tag { font-size: .75rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
 .sponsor-btn { flex: none; }
+.sponsor-line { margin: 1.5rem 0 .5rem; text-align: center; font-size: .85rem; }
+.sponsor-line a { display: inline-flex; align-items: center; gap: .5rem; color: var(--muted); text-decoration: none; }
+.sponsor-line a:hover span { text-decoration: underline; }
+.sponsor-line .sponsor-logo img { height: 22px; width: auto; max-width: 80px; display: block; opacity: .85; }
 .sponsor-home { max-width: 40rem; margin: 2rem auto 0; }
 .pro-print { margin: 1rem 0 0; padding: .6rem .8rem; background: #f4f8f5; border-radius: 10px; }
 .also-add { margin-top: .4rem; }
