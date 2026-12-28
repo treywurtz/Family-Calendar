@@ -44,6 +44,27 @@ function confirmBox(text, okLabel = 'OK', danger = false) {
     <button data-close="ok" class="${danger ? 'danger solid' : 'primary'}">${esc(okLabel)}</button></div>`);
 }
 
+/**
+ * Deleting a calendar asks twice: "Are you sure?", then type the calendar's name.
+ * Resolves true only if both are confirmed.
+ */
+async function confirmDeleteCalendar(c) {
+  const shared = c.shared_count ? ` It's shared with ${c.shared_count} ${c.shared_count === 1 ? 'person' : 'people'}, and it will disappear for them too.` : ' If you\'ve shared it, it will disappear for them too.';
+  if (!await confirmBox(`<strong>Delete “${esc(c.title)}”?</strong><br><br>This removes the calendar and all of its events, themes and notes.${shared}
+    <br><br>It can't be undone.`, 'Yes, delete it', true)) return false;
+  const want = c.title.trim().toLowerCase();
+  return !!await dialog(`<h2>Are you completely sure?</h2>
+    <p>To confirm, type the calendar's name: <strong>${esc(c.title)}</strong></p>
+    <div class="field"><input id="delname" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Calendar name"></div>
+    <div class="buttons"><button data-close="cancel">Cancel</button>
+      <button data-close="ok" class="danger solid" id="delgo" disabled>Delete forever</button></div>`, d => {
+    const input = d.querySelector('#delname'), go = d.querySelector('#delgo');
+    input.addEventListener('input', () => { go.disabled = input.value.trim().toLowerCase() !== want; });
+    input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); if (!go.disabled) go.click(); } });
+    input.focus();
+  });
+}
+
 function debounce(fn, ms) {
   let t;
   return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
@@ -410,6 +431,7 @@ async function viewCalendars() {
         <a class="btn btn-primary" href="#/c/${c.id}/events">Open</a>
         <a class="btn" href="#/c/${c.id}/print">Print</a>
         <button data-copy="${c.id}">Duplicate</button>
+        ${c.role === 'owner' ? `<button class="danger cal-del" data-del="${c.id}">Delete</button>` : ''}
       </div>
     </div>`).join('')}</div>`
     : `<div class="card empty"><h2>Let's make your first calendar</h2>
@@ -421,6 +443,16 @@ async function viewCalendars() {
   $$('[data-copy]').forEach(b => b.onclick = async () => {
     try { const { id } = await api.post(`/api/calendars/${b.dataset.copy}/copy`); toast('Calendar copied.'); go(`#/c/${id}/settings`); }
     catch (err) { fail(err); }
+  });
+  $$('[data-del]').forEach(b => b.onclick = async () => {
+    const c = calendars.find(x => x.id === Number(b.dataset.del));
+    if (!c || !await confirmDeleteCalendar(c)) return;
+    try {
+      await api.del(`/api/calendars/${c.id}`);
+      if (cal?.calendar?.id === c.id) cal = null;
+      toast(`Deleted “${c.title}”.`);
+      viewCalendars();
+    } catch (err) { fail(err); }
   });
 }
 
@@ -1319,7 +1351,7 @@ function tabSettings(root) {
   }
 
   $('#sdel', root)?.addEventListener('click', async () => {
-    if (!await confirmBox(`Delete <strong>${esc(c.title)}</strong> and everything in it?`, 'Delete calendar', true)) return;
+    if (!await confirmDeleteCalendar(c)) return;
     try { await api.del(`/api/calendars/${c.id}`); cal = null; toast('Calendar deleted.'); go('#/calendars'); }
     catch (err) { fail(err); }
   });
