@@ -154,4 +154,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const db = await openDb();
   console.log(`Saving data in: ${db.url.startsWith('file:') ? db.url.slice(5) : 'Turso (' + db.url + ')'}`);
   createApp({ db }).listen(port, () => console.log(`Family Calendar Maker running at http://localhost:${port}`));
+  // Also check the email key each time the site wakes up, so a daily visit that only
+  // reaches Render's "waking up" page still keeps the key from expiring.
+  keepEmailKeyActive().then(status => console.log(`Email key check: ${status}`));
 }
